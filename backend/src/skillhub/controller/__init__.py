@@ -1,0 +1,1 @@
+"""Controller 子包：发现 adapter、管理进程、workspace、刷新、转发调用。"""

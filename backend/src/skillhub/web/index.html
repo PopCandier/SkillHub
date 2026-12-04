@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SkillHub · Adapter Lab</title>
+    <style>
+      :root {
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --border: #e2e8f0;
+        --fg: #0f172a;
+        --muted: #64748b;
+        --primary: #2563eb;
+        --ok: #16a34a;
+        --warn: #d97706;
+        --err: #dc2626;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      header {
+        padding: 16px 24px;
+        background: var(--card);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+      header .meta { color: var(--muted); font-size: 12px; }
+      main { padding: 20px 24px 60px; display: grid; gap: 16px; max-width: 1180px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+      }
+      .card h2 { font-size: 14px; margin: 0 0 4px; font-weight: 600; }
+      .card p.hint { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .grow { flex: 1 1 280px; }
+      button {
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--fg);
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { background: #f1f5f9; }
+      button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+      button.primary:hover { background: #1d4ed8; }
+      button.danger { color: var(--err); border-color: #fecaca; }
+      input, select {
+        height: 32px;
+        padding: 0 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        font: inherit;
+        color: var(--fg);
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        font-size: 12px;
+        background: #f1f5f9;
+        color: var(--muted);
+      }
+      .badge::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+      .badge.ready { background: #dcfce7; color: var(--ok); }
+      .badge.starting, .badge.stopping { background: #fef3c7; color: var(--warn); }
+      .badge.error { background: #fee2e2; color: var(--err); }
+      .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 20px; margin-top: 12px; }
+      .kv div { font-size: 12px; color: var(--muted); }
+      .kv b { display: block; color: var(--fg); font-weight: 500; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
+      pre {
+        margin: 12px 0 0;
+        padding: 12px;
+        background: #0f172a;
+        color: #e2e8f0;
+        border-radius: 8px;
+        font: 12px/1.6 ui-monospace, Consolas, monospace;
+        overflow: auto;
+        max-height: 420px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .result-text { color: #86efac; }
+      .err { color: var(--err); }
+      .tk { display: none; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>SkillHub · Adapter Lab</h1>
+      <span class="badge" id="healthBadge">connecting</span>
+      <span class="meta" id="healthMeta"></span>
+      <span style="flex: 1"></span>
+      <button onclick="reload()">刷新</button>
+    </header>
+
+    <main>
+      <section class="card" id="adapterCard">
+        <h2>Adapter</h2>
+        <p class="hint">来自 <code>plugin/&lt;id&gt;/manifest.json</code>；启动时用 Environment 指定的 python。</p>
+        <div id="adapterList" class="row"></div>
+        <div id="adapterInfo" class="kv"></div>
+        <div class="row" style="margin-top: 12px">
+          <button class="primary" onclick="startAdapter()">启动</button>
+          <button onclick="stopAdapter()">停止</button>
+          <button onclick="showSkills()">查看 Skill</button>
+          <button onclick="showSkillMd()">生成 SKILL.md</button>
+          <button onclick="showLogs()">日志</button>
+        </div>
+      </section>
+
+      <section class="card" id="invokeCard">
+        <h2>调用测试</h2>
+        <p class="hint">走 Controller → Adapter 的真实 HTTP 链路，返回统一 Envelope。</p>
+        <div class="row">
+          <select id="skillSelect" class="grow"></select>
+          <input id="imagePath" class="grow" placeholder="图片绝对路径" />
+          <button class="primary" onclick="invoke()">调用</button>
+        </div>
+        <pre id="result">等待调用…</pre>
+      </section>
+
+      <section class="card" id="outputCard">
+        <h2>输出</h2>
+        <p class="hint" id="outputHint">Skill 元数据 / SKILL.md / 日志会显示在这里。</p>
+        <pre id="output" class="tk"></pre>
+      </section>
+    </main>
+
+    <script>
+      const $ = (sel) => document.querySelector(sel);
+      let health = null;
+      let adapters = [];
+      let currentId = null;
+
+      async function api(path, options) {
+        const res = await fetch(path, options);
+        const text = await res.text();
+        try {
+          return JSON.parse(text);
+        } catch (err) {
+          return { ok: false, error: `HTTP ${res.status}: ${text.slice(0, 200)}` };
+        }
+      }
+
+      function badgeClass(status) {
+        return ["ready", "starting", "stopping", "error"].includes(status) ? status : "";
+      }
+
+      async function reload() {
+        health = await api("/api/backend/health");
+        if (health.ok) {
+          $("#healthBadge").textContent = "controller ready";
+          $("#healthBadge").className = "badge ready";
+          $("#healthMeta").textContent = health.root;
+        } else {
+          $("#healthBadge").textContent = "controller down";
+          $("#healthBadge").className = "badge error";
+        }
+
+        const data = await api("/api/backend/adapters");
+        adapters = data.adapters || [];
+        if (!currentId && adapters.length) currentId = adapters[0].id;
+        if (!adapters.length) {
+          $("#adapterList").innerHTML = '<span class="err">plugin/ 下没有 adapter</span>';
+          return;
+        }
+
+        $("#adapterList").innerHTML = adapters
+          .map(
+            (a) =>
+              `<button data-id="${a.id}" class="${a.id === currentId ? "primary" : ""}" onclick="selectAdapter('${a.id}')">${a.name}</button>`,
+          )
+          .join("");
+
+        const adapter = adapters.find((a) => a.id === currentId) || adapters[0];
+        if (adapter) paintAdapter(adapter);
+        if (health.sampleImage && !$("#imagePath").value) $("#imagePath").value = health.sampleImage;
+      }
+
+      function paintAdapter(a) {
+        $("#adapterList").querySelectorAll("button").forEach((b) => {
+          b.className = b.dataset.id === a.id ? "primary" : "";
+        });
+        $("#adapterInfo").innerHTML = [
+          ["status", `<span class="badge ${badgeClass(a.status)}">${a.status}</span>`],
+          ["run", `${a.runtime} · ${a.lifecycle}`],
+          ["python", a.python || "—"],
+          ["pid / port", `${a.pid || "—"} / ${a.port || "—"}`],
+          ["skills", (a.skillsDeclared || []).join(", ") || "—"],
+          ["last error", a.lastError || "—"],
+        ]
+          .map(([k, v]) => `<div>${k}<b>${v}</b></div>`)
+          .join("");
+      }
+
+      async function selectAdapter(id) {
+        currentId = id;
+        await reload();
+      }
+
+      async function startAdapter() {
+        if (!currentId) return;
+        setResult("starting…（首次加载模型可能要几秒）");
+        const data = await api(`/api/backend/adapters/${currentId}/start`, { method: "POST" });
+        setResult(JSON.stringify(data, null, 2));
+        await reload();
+      }
+
+      async function stopAdapter() {
+        if (!currentId) return;
+        const data = await api(`/api/backend/adapters/${currentId}/stop`, { method: "POST" });
+        setResult(JSON.stringify(data, null, 2));
+        await reload();
+      }
+
+      async function showSkills() {
+        if (!currentId) return;
+        const data = await api(`/api/backend/adapters/${currentId}/skills`);
+        const skills = data.skills || [];
+        $("#skillSelect").innerHTML = skills
+          .map((s) => `<option value="${s.id}">${s.name}（${s.id}）</option>`)
+          .join("");
+        showOutput(JSON.stringify(data, null, 2));
+        setResult(skills.length ? `已加载 ${skills.length} 个 Skill，选择后点“调用”` : "该 adapter 没有暴露 Skill");
+      }
+
+      async function showSkillMd() {
+        if (!currentId) return;
+        const data = await api(`/api/backend/adapters/${currentId}/skill-md`);
+        showOutput(data.markdown || JSON.stringify(data, null, 2));
+      }
+
+      async function showLogs() {
+        if (!currentId) return;
+        const data = await api(`/api/backend/adapters/${currentId}/logs`);
+        const lines = (data.logs || []).map((l) => `${l.time} [${l.channel}] ${l.message}`);
+        showOutput(lines.join("\n") || "暂无日志");
+      }
+
+      async function invoke() {
+        if (!currentId) return;
+        const skill = $("#skillSelect").value || "image_ocr";
+        const image = $("#imagePath").value.trim();
+        if (!image) {
+          setResult("请填写图片路径", true);
+          return;
+        }
+        setResult("调用中…");
+        const data = await api(`/api/backend/skills/${skill}/invoke`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ adapter_id: currentId, params: { image_path: image } }),
+        });
+        const envelope = data.envelope;
+        if (envelope && envelope.success) {
+          const text = envelope.data?.text || "";
+          setResult(text ? `识别结果（${envelope.data?.block_count ?? "?"} 块，${envelope.metadata?.duration_ms} ms）：\n\n${text}` : JSON.stringify(envelope, null, 2));
+        } else {
+          setResult(JSON.stringify(data, null, 2), true);
+        }
+        await reload();
+      }
+
+      function setResult(text, isError = false) {
+        const el = $("#result");
+        el.textContent = text;
+        el.className = isError ? "err" : "";
+      }
+
+      function showOutput(text) {
+        const el = $("#output");
+        el.textContent = text;
+        el.className = "";
+      }
+
+      reload();
+    </script>
+  </body>
+</html>

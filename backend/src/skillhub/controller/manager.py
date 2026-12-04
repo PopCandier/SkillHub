@@ -1,0 +1,924 @@
+"""Controller：扫描 plugin/*/adapter.py、拉起进程、转发调用。
+
+数据分工：
+- 只读 config/（Node 是唯一写者）：adapters 记录提供名称/环境/接入方式/技能快照
+- 只写 data/ 与 plugin/<id>/logs/
+- adapter 目录名 = adapter id（不再有 manifest.json）
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .workspace import WorkspaceManager
+
+
+class ManagerError(RuntimeError):
+    """可预期的管理错误（启动失败、未注册、刷新失败等）。"""
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _read_json(path: Path, default: Any = None) -> Any:
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def find_root(start: Path | None = None) -> Path:
+    override = os.environ.get("SKILLHUB_ROOT")
+    if override:
+        return Path(override).resolve()
+
+    here = (start or Path(__file__)).resolve()
+    for parent in here.parents:
+        if (parent / "config").is_dir() and (parent / "plugin").is_dir():
+            return parent
+    return here.parents[4]
+
+
+def _skill_signature(skill: dict) -> str:
+    return json.dumps(skill, ensure_ascii=False, sort_keys=True)
+
+
+def apply_overrides(skills: list, overrides: dict) -> list:
+    """把平台侧启停覆盖合并进 Skill 快照。"""
+    if not isinstance(overrides, dict) or not skills:
+        return skills
+    merged = []
+    for item in skills:
+        if isinstance(item, dict):
+            item = dict(item)
+            ov = overrides.get(str(item.get("id")))
+            if isinstance(ov, dict) and "enabled" in ov:
+                item["enabled"] = bool(ov["enabled"])
+        merged.append(item)
+    return merged
+
+
+def read_profile(adapter_py: Path) -> dict:
+    """静态解析 adapter.py 里的 @profile(...)，不执行代码。
+
+    拷贝来的项目没有平台记录时，靠它把名称/描述/接入方式展示出来。
+    """
+    try:
+        tree = ast.parse(adapter_py.read_text("utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return {}
+
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for dec in node.decorator_list:
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            if isinstance(target, ast.Name):
+                name = target.id
+            elif isinstance(target, ast.Attribute):
+                name = target.attr
+            else:
+                name = ""
+            if name != "profile" or not isinstance(dec, ast.Call):
+                continue
+
+            meta: dict = {}
+            for keyword in dec.keywords:
+                if not keyword.arg:
+                    continue
+                try:
+                    meta[keyword.arg] = ast.literal_eval(keyword.value)
+                except (ValueError, SyntaxError):
+                    continue
+            return meta
+    return {}
+
+
+class AdapterProcess:
+    """一个 adapter 进程的生命周期 + 调用客户端。"""
+
+    DEFAULT_LIMITS = {
+        "startup_timeout_seconds": 90,
+        "idle_timeout_seconds": 600,
+        "request_timeout_seconds": 120,
+        "max_concurrency": 1,
+    }
+
+    def __init__(self, manager: "Manager", meta: dict, plugin_dir: Path) -> None:
+        self.manager = manager
+        self.meta = meta
+        self.id = str(meta["id"])
+        self.dir = plugin_dir
+        self.limits = {**self.DEFAULT_LIMITS, **(meta.get("limits") or {})}
+
+        self.status = "stopped"
+        self.port: int | None = None
+        self.pid: int | None = None
+        self.started_at: str | None = None
+        self.last_error = ""
+        self.python_exe = ""
+        self.python_source = ""
+
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.RLock()
+        self._stdout_q: "queue.Queue[str]" = queue.Queue()
+        self._logs: deque[dict] = deque(maxlen=400)
+        self._log_file: Path | None = None
+        # 当前进程里读到的实时 Skill（与 meta["skills"] 的平台快照分开）
+        self.live_skills: list[dict] = []
+        # workspace 管理器
+        self.workspace = WorkspaceManager(self.id, self.dir)
+
+    # ───────────────── 解释器解析 ─────────────────
+
+    def resolved_python(self) -> tuple[str, str]:
+        """Environment 指定的解释器优先，其次 SKILLHUB_PYTHON，最后兜底。"""
+        env_id = str(self.meta.get("environmentId") or "")
+        if env_id:
+            env = self.manager.environment(env_id)
+            if env is None:
+                raise ManagerError(f"找不到 Environment：{env_id}")
+            exe = str(env.get("pythonExecutable") or "")
+            if not exe:
+                raise ManagerError(f"Environment {env_id} 没有配置 pythonExecutable")
+            if not Path(exe).is_file():
+                raise ManagerError(f"Environment {env_id} 的 pythonExecutable 不存在：{exe}")
+            return exe, f"environment:{env_id}"
+
+        override = os.environ.get("SKILLHUB_PYTHON")
+        if override and Path(override).is_file():
+            return override, "SKILLHUB_PYTHON"
+
+        return sys.executable, "sys.executable"
+
+    def _startup_timeout(self) -> float:
+        return float(self.limits.get("startup_timeout_seconds") or 90)
+
+    # ───────────────── 生命周期 ─────────────────
+
+    def start(self, wait_ready: bool = True) -> dict:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return self.snapshot()
+
+            self.python_exe, self.python_source = self.resolved_python()
+            if self.python_source == "sys.executable":
+                self._append_log(
+                    "WARN",
+                    "未绑定 Environment，退化用 Controller 自己的 python（可能找不到依赖）",
+                )
+
+            entry = self.dir / "adapter.py"
+            if not entry.is_file():
+                self.status = "error"
+                self.last_error = f"缺少 adapter.py：{entry}"
+                raise ManagerError(self.last_error)
+
+            if not self.meta.get("environmentId") and not os.environ.get("SKILLHUB_PYTHON"):
+                self.status = "error"
+                self.last_error = "未绑定 Environment：请先在 Adapter 详情里选择运行环境"
+                raise ManagerError(self.last_error)
+
+            cmd = [
+                self.python_exe,
+                "-u",
+                "-m",
+                "skillhub_sdk.runner",
+                "--adapter-dir",
+                str(self.dir),
+                "--adapter-id",
+                self.id,
+                "--parent-pid",
+                str(os.getpid()),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--idle-timeout",
+                str(int(self.limits.get("idle_timeout_seconds") or 600)),
+                "--max-concurrency",
+                str(int(self.limits.get("max_concurrency") or 1)),
+                "--request-timeout",
+                str(float(self.limits.get("request_timeout_seconds") or 120)),
+                "--log-level",
+                "INFO",
+            ]
+            env = os.environ.copy()
+            env["PYTHONPATH"] = os.pathsep.join(
+                [str(self.manager.src_dir), str(self.dir), env.get("PYTHONPATH", "")]
+            )
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PYTHONUNBUFFERED"] = "1"
+            env["SKILLHUB_ADAPTER_ID"] = self.id
+
+            # 确保 workspace 目录存在
+            self.workspace.ensure()
+
+            self.status = "starting"
+            self.last_error = ""
+            self._append_log("SYS", f"启动：{self.python_exe}（{self.python_source}）")
+
+            try:
+                self._proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(self.dir),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except OSError as exc:
+                self.status = "error"
+                self.last_error = f"无法启动进程：{exc}"
+                raise ManagerError(self.last_error) from exc
+
+            self.pid = self._proc.pid
+            self.started_at = _now()
+            threading.Thread(target=self._pump_stdout, daemon=True).start()
+            threading.Thread(target=self._pump_stderr, daemon=True).start()
+
+            timeout = self._startup_timeout()
+            try:
+                self.port = self._wait_handshake(timeout)
+                if wait_ready:
+                    self._wait_healthy(timeout)
+                    self.status = "ready"
+                self.last_error = ""
+                self._append_log("SYS", f"已就绪：port={self.port}")
+            except ManagerError as exc:
+                self.last_error = str(exc)
+                self.status = "error"
+                self._append_log("ERR", f"启动失败：{exc}")
+                self._terminate()
+                raise
+            return self.snapshot()
+
+    def stop(self) -> dict:
+        with self._lock:
+            if self._proc is None:
+                self.status = "stopped"
+                return self.snapshot()
+
+            self.status = "stopping"
+            if self._proc.poll() is None and self.port:
+                try:
+                    self.post("/v1/shutdown", {}, timeout=2)
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                self._proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                self._proc.terminate()
+                try:
+                    self._proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
+            self._proc = None
+            self.port = None
+            self.pid = None
+            self.status = "stopped"
+            self._append_log("SYS", "已停止")
+            return self.snapshot()
+
+    def _terminate(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        finally:
+            self._proc = None
+            self.port = None
+            self.pid = None
+
+    def _refresh_state(self) -> None:
+        proc = self._proc
+        if proc is None or proc.poll() is None:
+            return
+        code = proc.returncode
+        if self.status in ("ready", "starting", "stopping"):
+            if code == 0:
+                self.status = "stopped"
+                self.last_error = self.last_error or "进程已退出（空闲回收或正常关闭）"
+            else:
+                self.status = "error"
+                self.last_error = self.last_error or f"进程异常退出（code={code}）"
+        self._proc = None
+        self.port = None
+        self.pid = None
+
+    # ───────────────── 进程输出 ─────────────────
+
+    def _pump_stdout(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").rstrip()
+            if not line:
+                continue
+            self._append_log("OUT", line)
+            self._stdout_q.put(line)
+
+    def _pump_stderr(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stderr is None:
+            return
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", "replace").rstrip()
+            if not line:
+                continue
+            self._append_log("ERR", line)
+
+    def _append_log(self, channel: str, message: str) -> None:
+        entry = {"time": _now(), "channel": channel, "message": message}
+        self._logs.append(entry)
+        try:
+            if self._log_file is None:
+                log_dir = self.dir / "logs"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                self._log_file = log_dir / "adapter.log"
+            with self._log_file.open("a", encoding="utf-8") as fh:
+                fh.write(f"{entry['time']} [{channel}] {message}\n")
+        except OSError:
+            pass
+
+    # ───────────────── 握手 / 健康 ─────────────────
+
+    def _dead(self) -> ManagerError:
+        code = self._proc.returncode if self._proc is not None else "?"
+        tail = "\n".join(x["message"] for x in list(self._logs)[-6:])
+        return ManagerError(f"adapter 进程已退出（code={code}）\n{tail}".strip())
+
+    def _wait_handshake(self, timeout: float) -> int:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self._proc is not None and self._proc.poll() is not None:
+                raise self._dead()
+            try:
+                line = self._stdout_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("event") == "ready" and msg.get("port"):
+                return int(msg["port"])
+        raise ManagerError(f"启动超时：{timeout}s 内未收到 ready 握手")
+
+    def _wait_healthy(self, timeout: float) -> dict:
+        deadline = time.time() + timeout
+        last_state = ""
+        while time.time() < deadline:
+            if self._proc is not None and self._proc.poll() is not None:
+                raise self._dead()
+            try:
+                health = self.get("/v1/health", timeout=2)
+            except Exception:  # noqa: BLE001
+                time.sleep(0.2)
+                continue
+            runtime = health.get("runtime") or {}
+            state = str(runtime.get("state") or "").lower()
+            last_state = state
+            if state == "ready":
+                return health
+            if state == "error":
+                raise ManagerError(f"runtime 未就绪：{runtime.get('message') or self.last_error}")
+            time.sleep(0.2)
+        raise ManagerError(f"启动超时：{timeout}s 内 runtime 未就绪（最后状态 {last_state or 'unknown'}）")
+
+    # ───────────────── HTTP 客户端 ─────────────────
+
+    def _url(self, path: str) -> str:
+        if not self.port:
+            raise ManagerError("adapter 未运行")
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def get(self, path: str, timeout: float = 5) -> dict:
+        req = urllib.request.Request(self._url(path), method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def post(self, path: str, payload: dict, timeout: float = 5) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self._url(path),
+            data=data,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    # ───────────────── 对外操作 ─────────────────
+
+    def fetch_skills(self) -> list[dict]:
+        """读取当前进程里的 Skill 元数据（不修改平台快照）。
+
+        平台侧的启用/禁用覆盖（config 里的 skillOverrides）会合并进 enabled 字段，
+        被禁用的 Skill 仍会出现在列表里，但 execute 会拒绝执行。
+        """
+        self._refresh_state()
+        if self._proc is None or self.status != "ready":
+            self.start(wait_ready=True)
+        payload = self.get("/v1/skills", timeout=5)
+        skills = payload.get("skills")
+        if not isinstance(skills, list):
+            return []
+
+        overrides = (self.manager.adapter_config(self.id).get("skillOverrides") or {})
+        if isinstance(overrides, dict):
+            skills = apply_overrides(skills, overrides)
+        self.live_skills = skills
+        return skills
+
+    def refresh(self) -> dict:
+        """重启进程 → 重新 import → 对比新旧 Skill。"""
+        old = {str(s.get("id")): s for s in (self.meta.get("skills") or []) if isinstance(s, dict)}
+        was_running = self._proc is not None and self._proc.poll() is None
+        if was_running:
+            self.stop()
+
+        self.start(wait_ready=True)
+        skills = self.fetch_skills()
+
+        new = {str(s.get("id")): s for s in skills}
+        diff = {
+            "added": [k for k in new if k not in old],
+            "removed": [k for k in old if k not in new],
+            "changed": [
+                k for k in new if k in old and _skill_signature(old[k]) != _skill_signature(new[k])
+            ],
+        }
+        self.meta["skills"] = skills
+        self.meta["syncedAt"] = _now()
+        return {
+            "adapter": self.snapshot(),
+            "skills": skills,
+            "diff": diff,
+            "restarted": was_running,
+            "syncedAt": self.meta.get("syncedAt"),
+        }
+
+    def health(self) -> dict:
+        self._refresh_state()
+        if self._proc is None:
+            return {"ok": False, "status": self.status, "error": "未运行"}
+        try:
+            return self.get("/v1/health", timeout=3)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "status": self.status, "error": str(exc)}
+
+    def call(self, skill_id: str, params: dict, timeout: float | None = None) -> dict:
+        # 平台侧禁用覆盖（config/adapters/<id>.json 的 skillOverrides）
+        override = (self.manager.adapter_config(self.id).get("skillOverrides") or {}).get(skill_id)
+        if isinstance(override, dict) and override.get("enabled") is False:
+            return {
+                "success": False,
+                "request_id": f"req_{int(time.time() * 1000)}",
+                "adapter_id": self.id,
+                "skill_id": skill_id,
+                "data": None,
+                "error": {
+                    "code": "SKILL_DISABLED",
+                    "message": "该 Skill 已被平台禁用",
+                    "details": None,
+                    "retryable": False,
+                },
+                "metadata": {"duration_ms": 0},
+            }
+
+        self._refresh_state()
+        if self._proc is None or self.status != "ready":
+            self.start(wait_ready=True)
+
+        wait = float(timeout or (self.limits.get("request_timeout_seconds") or 120) + 15)
+        try:
+            envelope = self.post(f"/v1/skills/{skill_id}/execute", {"params": params}, timeout=wait)
+        except Exception as exc:  # noqa: BLE001
+            self._refresh_state()
+            raise ManagerError(f"调用 adapter 失败：{exc}") from exc
+        return envelope
+
+    def logs(self, tail: int = 200) -> list[dict]:
+        return list(self._logs)[-tail:]
+
+    def snapshot(self) -> dict:
+        self._refresh_state()
+        python, source = self.python_exe, self.python_source
+        if not python:
+            try:
+                python, source = self.resolved_python()
+            except ManagerError as exc:
+                python, source = "", f"解析失败：{exc}"
+
+        base = self.live_skills or self.meta.get("skills") or []
+        overrides = self.manager.adapter_config(self.id).get("skillOverrides") or {}
+        skills = apply_overrides(
+            list(base), overrides if isinstance(overrides, dict) else {}
+        )
+
+        return {
+            "id": self.id,
+            "name": self.meta.get("name") or self.id,
+            "version": self.meta.get("version") or "1.0.0",
+            "description": self.meta.get("description") or "",
+            "runtime": self.meta.get("runtime") or "embedded",
+            "lifecycle": self.meta.get("lifecycle") or "resident",
+            "environmentId": self.meta.get("environmentId") or "",
+            "bound": bool(self.meta.get("environmentId")),
+            "profile": self.meta.get("profile") or {},
+            "pythonHint": self.meta.get("pythonHint") or "",
+            "status": self.status,
+            "pid": self.pid,
+            "port": self.port,
+            "python": python,
+            "pythonSource": source,
+            "skills": skills,
+            "syncedAt": self.meta.get("syncedAt") or "",
+            "limits": self.limits,
+            "pluginPath": str(self.dir),
+            "startedAt": self.started_at,
+            "lastError": self.last_error,
+            "uptimeSeconds": self._uptime(),
+            "recentLogs": self.logs(8),
+        }
+
+    def _uptime(self) -> int | None:
+        if self._proc is None or self.started_at is None:
+            return None
+        try:
+            return int(time.time() - datetime.fromisoformat(self.started_at).timestamp())
+        except ValueError:
+            return None
+
+
+class Manager:
+    def __init__(self, root: Path | str | None = None, plugin_dir: Path | str | None = None) -> None:
+        self.root = Path(root).resolve() if root else find_root()
+        self.src_dir = Path(__file__).resolve().parents[2]  # backend/src
+        self.config_dir = self.root / "config"
+        self.data_dir = self.root / "data"
+        self.plugin_dir = Path(
+            plugin_dir or os.environ.get("SKILLHUB_PLUGIN_DIR") or (self.root / "plugin")
+        ).resolve()
+
+        self._adapters: dict[str, AdapterProcess] = {}
+        self._lock = threading.RLock()
+        self.tasks: deque[dict] = deque(maxlen=200)
+        self._orphan_checked = False  # 孤儿进程检测只在启动时跑一次
+        self._recently_stopped: dict[str, float] = {}  # adapter_id → stop timestamp
+
+    # ───────────────── 配置读取 ─────────────────
+
+    def environment(self, env_id: str) -> dict | None:
+        env_dir = self.config_dir / "environments"
+        if not env_dir.is_dir():
+            return None
+        for path in env_dir.glob("*.json"):
+            data = _read_json(path, {}) or {}
+            if data.get("id") == env_id:
+                return data
+        fallback = _read_json(env_dir / f"{env_id}.json", None)
+        return fallback if isinstance(fallback, dict) else None
+
+    def adapter_config(self, adapter_id: str) -> dict:
+        """Adapter 平台记录：文件名/ id / 名称 / 项目路径 任一匹配即可。"""
+        adapter_dir = self.config_dir / "adapters"
+        if not adapter_dir.is_dir():
+            return {}
+        files = sorted(adapter_dir.glob("*.json"))
+        for path in files:
+            data = _read_json(path, {}) or {}
+            if data.get("id") == adapter_id:
+                return data
+        for path in files:
+            data = _read_json(path, {}) or {}
+            if data.get("name") == adapter_id:
+                return data
+        for path in files:
+            data = _read_json(path, {}) or {}
+            project = str(data.get("projectPath") or "")
+            if project and Path(project).name == adapter_id:
+                return data
+        return {}
+
+    def adapter_meta(self, adapter_id: str) -> dict:
+        cfg = self.adapter_config(adapter_id)
+        prof = read_profile(self.plugin_dir / adapter_id / "adapter.py")
+
+        runtime = cfg.get("runtimeType") or prof.get("runtime")
+        if not runtime:
+            raw = cfg.get("runtime")
+            if isinstance(raw, dict):
+                runtime = raw.get("type")
+            elif isinstance(raw, str):
+                runtime = raw
+        runtime = runtime or "embedded"
+
+        environment_id = str(cfg.get("environmentId") or "")
+
+        skills = cfg.get("skills") if isinstance(cfg.get("skills"), list) else []
+        overrides = cfg.get("skillOverrides") or {}
+        skills = apply_overrides(skills, overrides if isinstance(overrides, dict) else {})
+
+        return {
+            "id": adapter_id,
+            "name": cfg.get("name") or prof.get("name") or adapter_id,
+            "description": cfg.get("description") or prof.get("description") or "",
+            "version": cfg.get("version") or prof.get("version") or "1.0.0",
+            "runtime": runtime,
+            "lifecycle": cfg.get("lifecycle") or prof.get("lifecycle") or "resident",
+            "environmentId": environment_id,
+            "bound": bool(environment_id),
+            "profile": prof,
+            "pythonHint": str(prof.get("python") or ""),
+            "limits": cfg.get("limits") or {},
+            "skills": skills,
+            "syncedAt": cfg.get("syncedAt") or "",
+        }
+
+    # ───────────────── 发现 ─────────────────
+
+    def scan(self) -> list[Path]:
+        found: list[Path] = []
+        if not self.plugin_dir.is_dir():
+            return found
+        for entry in sorted(self.plugin_dir.iterdir()):
+            if not entry.is_dir():
+                continue
+            if entry.name.startswith("."):
+                continue
+            if not (entry / "adapter.py").is_file():
+                continue
+            found.append(entry)
+        return found
+
+    def _sync(self) -> None:
+        seen: set[str] = set()
+        for entry in self.scan():
+            adapter_id = entry.name
+            seen.add(adapter_id)
+            proc = self._adapters.get(adapter_id)
+            if proc is None or proc.dir != entry:
+                proc = AdapterProcess(self, self.adapter_meta(adapter_id), entry)
+                self._adapters[adapter_id] = proc
+            else:
+                meta = self.adapter_meta(adapter_id)
+                # 保留进程/上次刷新的快照，但把平台侧启停覆盖合并上去
+                live = proc.meta.get("skills") or []
+                if live:
+                    cfg = self.adapter_config(adapter_id)
+                    overrides = cfg.get("skillOverrides") or {}
+                    meta["skills"] = apply_overrides(
+                        live, overrides if isinstance(overrides, dict) else {}
+                    )
+                    meta["syncedAt"] = proc.meta.get("syncedAt") or meta.get("syncedAt") or ""
+                proc.meta = meta
+
+        # 孤儿进程检测只在 Controller 启动时跑一次（_orphan_checked 标志）
+        if not self._orphan_checked:
+            self._orphan_checked = True
+            now_ts = time.time()
+            # 清理 60 秒前的记录
+            self._recently_stopped = {
+                k: v for k, v in self._recently_stopped.items()
+                if now_ts - v < 60
+            }
+            for adapter_id in list(self._adapters):
+                # 跳过最近停止的 adapter（进程可能还没完全死）
+                if adapter_id in self._recently_stopped:
+                    continue
+                proc = self._adapters[adapter_id]
+                if proc.status == "stopped" and proc._proc is None:
+                    pid = self._find_orphan_pid(adapter_id)
+                    if pid:
+                        proc.status = "ready"
+                        proc.pid = pid
+                        proc.started_at = _now()
+                        proc.last_error = ""
+                        port = self._probe_adapter_port(adapter_id)
+                        if port:
+                            proc.port = port
+
+        for adapter_id in list(self._adapters):
+            if adapter_id not in seen:
+                try:
+                    self._adapters[adapter_id].stop()
+                finally:
+                    self._adapters.pop(adapter_id, None)
+
+    def _find_orphan_pid(self, adapter_id: str) -> int | None:
+        """查找上次 Controller 启动的 adapter 孤儿进程（Windows）。"""
+        import subprocess
+        try:
+            result = subprocess.run(
+                [
+                    "wmic", "process", "where",
+                    f"CommandLine like '%skillhub_sdk.runner%--adapter-dir%{adapter_id}%'",
+                    "get", "ProcessId", "/value",
+                ],
+                capture_output=True, text=True, timeout=5,
+            )
+            for line in result.stdout.splitlines():
+                line = line.strip()
+                if line.startswith("ProcessId="):
+                    return int(line.split("=", 1)[1].strip())
+        except Exception:
+            pass
+        return None
+
+    def _probe_adapter_port(self, adapter_id: str) -> int | None:
+        """尝试探测孤儿 adapter 的端口（通过 /v1/skills 握手）。"""
+        import socket
+        # 扫描常见端口范围
+        for port in range(8300, 8400):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    # 尝试握手
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/v1/skills",
+                        method="GET",
+                    )
+                    with urllib.request.urlopen(req, timeout=1) as resp:
+                        data = json.loads(resp.read())
+                        if isinstance(data, dict) and "skills" in data:
+                            return port
+            except Exception:
+                continue
+        return None
+
+    def adapters(self) -> list[dict]:
+        with self._lock:
+            self._sync()
+            return [proc.snapshot() for proc in self._adapters.values()]
+
+    def get(self, adapter_id: str) -> AdapterProcess:
+        with self._lock:
+            self._sync()
+            proc = self._adapters.get(adapter_id)
+        if proc is None:
+            raise ManagerError(f"未找到 Adapter：{adapter_id}（检查 plugin/{adapter_id}/adapter.py）")
+        return proc
+
+    def start(self, adapter_id: str) -> dict:
+        return self.get(adapter_id).start(wait_ready=True)
+
+    def stop(self, adapter_id: str) -> dict:
+        result = self.get(adapter_id).stop()
+        # 记录停止时间，孤儿检测跳过最近停止的 adapter
+        self._recently_stopped[adapter_id] = time.time()
+        return result
+
+    def refresh(self, adapter_id: str) -> dict:
+        return self.get(adapter_id).refresh()
+
+    def stop_all(self) -> None:
+        with self._lock:
+            procs = list(self._adapters.values())
+        for proc in procs:
+            try:
+                proc.stop()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def skills(self, adapter_id: str) -> list[dict]:
+        return self.get(adapter_id).fetch_skills()
+
+    def logs(self, adapter_id: str, tail: int = 200) -> list[dict]:
+        return self.get(adapter_id).logs(tail)
+
+    # ───────────────── 调用与任务 ─────────────────
+
+    def invoke(self, adapter_id: str, skill_id: str, params: dict, source: str = "ui") -> dict:
+        proc = self.get(adapter_id)
+        started = time.time()
+        created_at = _now()
+        envelope = proc.call(skill_id, params)
+        meta = envelope.get("metadata") or {}
+        task = {
+            "id": envelope.get("request_id") or f"req_{int(time.time() * 1000)}",
+            "adapterId": adapter_id,
+            "skillId": skill_id,
+            "status": "success" if envelope.get("success") else "failed",
+            "params": params,
+            "data": envelope.get("data"),
+            "durationMs": meta.get("duration_ms"),
+            "createdAt": created_at,
+            "finishedAt": _now(),
+            "elapsedMs": int((time.time() - started) * 1000),
+            "error": (envelope.get("error") or {}).get("message"),
+            "source": source,
+        }
+        with self._lock:
+            self.tasks.appendleft(task)
+        self._persist_task(task)
+        return {"task": task, "envelope": envelope}
+
+    def _persist_task(self, task: dict) -> None:
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            with (self.data_dir / "tasks.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(task, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def adapter_for_skill(self, skill_key: str) -> str | None:
+        """根据单点 Skill 的 key 找到拥有它的 adapter id（必要时启动 adapter 读取 Skill）。"""
+        with self._lock:
+            self._sync()
+            for adapter_id, proc in self._adapters.items():
+                if any(str(m.get("id")) == skill_key for m in proc.meta.get("skills") or []):
+                    return adapter_id
+            # 快照可能还没读（如 adapter 未启动过）：逐个读取一次
+            for adapter_id, proc in list(self._adapters.items()):
+                try:
+                    skills = proc.fetch_skills()
+                except Exception:  # noqa: BLE001
+                    continue
+                if any(str(m.get("id")) == skill_key for m in skills):
+                    return adapter_id
+        return None
+
+    def invoke_composite(self, skill: dict, params: dict) -> dict:
+        """组合 Skill：顺序调用各步骤，返回映射后的 data。"""
+        from .composite import run_composite
+
+        payload = dict(params or {})
+        request_id = payload.pop("__request_id__", f"req_{int(time.time() * 1000)}")
+        skill_map = payload.pop("__skill_map__", {}) or {}
+        created_at = _now()
+
+        envelope = {
+            "success": True,
+            "request_id": request_id,
+            "adapter_id": "",
+            "skill_id": skill.get("key") or skill.get("id"),
+            "data": run_composite(self, skill, payload, request_id, skill_map),
+            "error": None,
+            "metadata": {"duration_ms": 0, "composite": True},
+        }
+        task = {
+            "id": envelope["request_id"],
+            "adapterId": "",
+            "skillId": envelope["skill_id"],
+            "status": "success",
+            "params": params,
+            "data": envelope.get("data"),
+            "durationMs": 0,
+            "createdAt": created_at,
+            "finishedAt": _now(),
+            "elapsedMs": 0,
+            "error": None,
+            "source": "composite",
+        }
+        with self._lock:
+            self.tasks.appendleft(task)
+        self._persist_task(task)
+        return {"task": task, "envelope": envelope}
+
+    def recent_tasks(self, limit: int = 50) -> list[dict]:
+        items: list[dict] = []
+        path = self.data_dir / "tasks.jsonl"
+        if path.is_file():
+            try:
+                lines = path.read_text("utf-8").splitlines()
+            except OSError:
+                lines = []
+            for line in lines[-max(1, limit) * 2 :]:
+                try:
+                    items.append(json.loads(line))
+                except ValueError:
+                    continue
+        with self._lock:
+            memory = list(self.tasks)
+        if memory:
+            seen = set()
+            merged = []
+            for task in [*memory, *reversed(items)]:
+                tid = task.get("id")
+                if tid in seen:
+                    continue
+                seen.add(tid)
+                merged.append(task)
+            return merged[: max(1, limit)]
+        return list(reversed(items))[: max(1, limit)]
