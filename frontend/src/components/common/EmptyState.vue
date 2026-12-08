@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { InboxIcon } from '@lucide/vue'
+import {
+  InboxIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
   Empty,

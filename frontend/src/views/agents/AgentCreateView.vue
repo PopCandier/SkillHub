@@ -2,7 +2,11 @@
 /** 自定义 Agent：创建接入自定义 agent（文件目录或 HTTP API） */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { FolderOpenIcon, Code2Icon, SaveIcon } from '@lucide/vue'
+import {
+  FolderOpenIcon,
+  Code2Icon,
+  SaveIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import PageHeader from '@/components/common/PageHeader.vue'

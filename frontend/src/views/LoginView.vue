@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { EyeIcon, EyeOffIcon, LockIcon, SparklesIcon, UserIcon } from '@lucide/vue'
+import {
+  EyeIcon,
+  EyeOffIcon,
+  LockIcon,
+  SparklesIcon,
+  UserIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'

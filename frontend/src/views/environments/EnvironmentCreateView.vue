@@ -845,7 +845,7 @@ async function create() {
     <!-- 底部操作栏 -->
     <div class="flex items-center justify-between rounded-lg border border-border px-3 py-2">
       <div class="flex items-center gap-2">
-        <Button variant="ghost" size="sm" @click="cancel">取消</Button>
+        <Button variant="ghost" size="sm" @click="cancel"><ArrowLeftIcon /></Button>
         <Button variant="outline" size="sm" :disabled="step === 1" @click="prev">
           <ArrowLeftIcon />
           上一步

@@ -144,6 +144,8 @@ export interface ScaffoldResult {
   dir: string
   created: string[]
   existed?: boolean
+  /** IDE 提示副本生成结果（失败不影响创建） */
+  hint?: { ok: boolean; output?: string; error?: string }
 }
 
 export interface AdapterProfile {

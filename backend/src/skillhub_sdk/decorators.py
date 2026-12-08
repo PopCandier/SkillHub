@@ -280,6 +280,7 @@ def _build_meta(
     timeout_seconds: float = 120,
     max_concurrency: int = 1,
     examples: list | None = None,
+    http: dict | None = None,
 ) -> dict:
     skill_id = fn.__name__
     summary, doc_params, _return_doc = _parse_docstring(fn)
@@ -288,14 +289,19 @@ def _build_meta(
     # 参数说明优先级：装饰器 params= 覆盖 docstring
     parameter_descriptions = {**doc_params, **(params or {})}
 
-    return {
+    meta = {
         "id": skill_id,
         "name": name or skill_id,
         "description": desc,
         "category": category,
         "version": "1.0.0",
         "enabled": True,
-        "parameters": _build_parameters(fn, parameter_descriptions),
+        "parameters": [
+            p
+            for p in _build_parameters(fn, parameter_descriptions)
+            # response 是平台注入的保留参数，不作为 Agent 可填参数暴露
+            if not (http is not None and p.get("name") == "response")
+        ],
         "returns": _build_returns(returns),
         "execution": {
             "mode": "sync",
@@ -305,6 +311,12 @@ def _build_meta(
         },
         "examples": examples or [],
     }
+
+    if http is not None:
+        if not isinstance(http, dict):
+            raise TypeError("http 需要是 dict")
+        meta["http"] = dict(http)
+    return meta
 
 
 # ───────────────────────── 公开装饰器 ─────────────────────────
@@ -321,6 +333,7 @@ def skill(
     timeout_seconds: float = 120,
     max_concurrency: int = 1,
     examples: list | None = None,
+    http: dict | None = None,
 ):
     """把一个函数声明成 Skill（函数名 = Skill ID，返回值必须是 dict）。"""
 
@@ -338,6 +351,7 @@ def skill(
                 timeout_seconds=timeout_seconds,
                 max_concurrency=max_concurrency,
                 examples=examples,
+                http=http,
             ),
         )
         return target
@@ -447,7 +461,8 @@ class FunctionAdapter(BaseAdapter):
         self.mark_runtime_ready(f"skills={len(self._skills)}")
 
     async def list_skills(self) -> list[dict]:
-        return self._skills
+        # http 是 adapter 内部实现细节，不对外暴露
+        return [{k: v for k, v in s.items() if k != "http"} for s in self._skills]
 
     async def execute(self, skill_id: str, params: dict, request_id: str) -> dict:
         fn = self._fns.get(skill_id)
@@ -457,6 +472,23 @@ class FunctionAdapter(BaseAdapter):
         meta = next((s for s in self._skills if s["id"] == skill_id), {})
         allowed = {p["name"] for p in meta.get("parameters") or []}
         kwargs = {k: v for k, v in params.items() if k in allowed}
+
+        http_spec = meta.get("http")
+        if http_spec:
+            from .http_client import has_response_param, map_result, perform_http
+
+            response = await asyncio.to_thread(perform_http, http_spec, kwargs)
+            if has_response_param(fn):
+                # 代码优先：函数拿到原始响应，返回什么就是什么
+                result = await _call(fn, **kwargs, response=response)
+            else:
+                result = map_result(http_spec, response)
+            if not isinstance(result, dict):
+                raise SkillError(
+                    Codes.EXECUTION_FAILED,
+                    f"@skill 函数必须返回 dict，实际返回 {type(result).__name__}",
+                )
+            return result
 
         result = await _call(fn, **kwargs)
         if not isinstance(result, dict):

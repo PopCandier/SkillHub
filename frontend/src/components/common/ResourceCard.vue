@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { ChevronRightIcon } from '@lucide/vue'
+import {
+  ChevronRightIcon,
+} from '@lucide/vue'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
 

@@ -601,6 +601,24 @@ app.post('/plugins/trash/:entry/purge', async (c) => {
   }
 })
 
+/** 生成 IDE 提示副本（plugin/<id>/skillhub_sdk/），失败不阻塞 */
+async function generateSdkHint(id) {
+  const script = path.join(WORKSPACE_ROOT, 'backend', 'tools', 'gen_sdk_hint.py')
+  if (!existsSync(script)) return { ok: false, error: 'gen_sdk_hint.py 不存在' }
+  const python =
+    process.env.SKILLHUB_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
+  try {
+    const { stdout } = await execFileAsync(
+      python,
+      [script, '--target', path.join(dirs.plugin, id)],
+      { cwd: WORKSPACE_ROOT, timeout: 30000 },
+    )
+    return { ok: true, output: String(stdout).trim() }
+  } catch (e) {
+    return { ok: false, error: String(e.stderr || e.message).slice(0, 300) }
+  }
+}
+
 /** 生成 plugin 骨架：只有一个 adapter.py（已存在则跳过写入） */
 app.post('/plugins/:id/scaffold', async (c) => {
   const id = c.req.param('id')
@@ -629,7 +647,16 @@ app.post('/plugins/:id/scaffold', async (c) => {
 
   await ensure('adapter.py', ADAPTER_TEMPLATE(profile))
 
-  return c.json({ ok: true, dir: path.relative(WORKSPACE_ROOT, dir), created, existed })
+  // IDE 提示副本（失败不影响创建）
+  const hint = await generateSdkHint(id)
+
+  return c.json({
+    ok: true,
+    dir: path.relative(WORKSPACE_ROOT, dir),
+    created,
+    existed,
+    hint,
+  })
 })
 
 function pyStr(value) {
@@ -638,10 +665,10 @@ function pyStr(value) {
 
 /** 用户只需要编辑这一个文件：写 @profile + @skill 函数即可 */
 function ADAPTER_TEMPLATE(profile) {
-  return `"""${profile.name} —— SkillHub Adapter。
+  const head = `"""${profile.name} —— SkillHub Adapter。
 
 只写能力：给函数加 @skill，平台负责进程、端口、并发与日志。
-依赖装在这个 Adapter 绑定的 Environment 里；保存后回平台点「刷新插件实现」。
+依赖装在这个 Adapter 绑定的 Environment 里；保存后回平台点「更新 Adapter」。
 """
 from skillhub_sdk import ImagePath, profile, skill, health, startup
 
@@ -658,7 +685,7 @@ def _profile():
     pass
 
 
-# @startup 在进程启动时执行一次，适合加载模型 / 建连接（不需要就删掉）
+# @startup 在进程启动时执行一次：加载模型、检查依赖、注入临时环境变量
 # @startup
 # def load():
 #     global engine
@@ -669,7 +696,81 @@ def _profile():
 # @health
 # def check():
 #     return {"ok": True}
+`
 
+  const runtime = String(profile.runtime || 'embedded')
+
+  // ① 本地脚本：用 script.run 调命令行
+  if (runtime === 'local_script') {
+    return `${head}
+
+# ───────────────────── 调用本地命令行（Local Script）─────────────────────
+# script.run 负责：占位符替换、UTF-8/GBK 解码、超时、退出码检查。
+# 默认工作目录是 workspace 根目录；默认按 JSON 解析 stdout。
+
+@skill(
+    name="运行本地脚本",
+    description="调用本机的命令行脚本，并返回它的输出",
+    params={"input_file": "file"},
+    returns=[{"name": "output", "type": "string", "desc": "脚本输出"}],
+)
+def run_script(input_file: ImagePath) -> dict:
+    """执行命令行并返回结果。
+
+    :param input_file: 传给脚本的文件路径
+    """
+    from skillhub_sdk import script
+
+    result = script.run(
+        ["python", "your_script.py", "--input", "{input_file}"],
+        params={"input_file": input_file},
+        timeout=60,
+        parse="text",     # json（默认）| text | lines
+    )
+    return {"output": result["stdout"].strip()}
+`
+  }
+
+  // ② Web 接入（代理）：用 http= 让平台代发请求
+  if (runtime === 'web_service' || runtime === 'external_api') {
+    return `${head}
+
+# ───────────────────── 调用 Web 服务（@skill(http=...)）─────────────────────
+# 请求由平台代发，不用写 urllib / requests。
+# 凭据用 \${env:变量名} 引用，变量放在 Adapter 绑定的 Environment 里。
+# 两种产出方式二选一：
+#   ① 纯声明：用 result 按路径取字段
+#   ② 声明 response 参数：平台把原始响应传给函数（此时 result 被忽略）
+
+@skill(
+    name="调用 Web 接口",
+    description="调用已启动的 Web 服务并返回结果",
+    params={"text": "string"},
+    returns=[{"name": "echo", "type": "string", "desc": "服务返回"}],
+    http={
+        "method": "POST",
+        "url": "http://127.0.0.1:9000/echo",
+        "in": "json",
+        "headers": {"Authorization": "Bearer \${env:WEB_TOKEN}"},
+        # ① 简单映射：
+        # "result": {"echo": "text"},
+    },
+)
+def call_web(text: str, response: dict) -> dict:
+    """② 需要加工时声明 response：它拿到的是上游解析后的响应。
+
+    :param text: 传给服务的文本
+    """
+    return {"echo": str(response.get("text", text))}
+
+
+# 附件上传：files={"image": "base64"} 或 files={"image": "multipart"}
+#   参数类型为 image/file 时，值是工作区里的文件路径
+`
+  }
+
+  // ③ 默认（Embedded）：进程内实现
+  return `${head}
 
 @skill(
     name="示例技能",
@@ -684,7 +785,6 @@ def hello(name: str = "world") -> dict:
     return {"message": f"hello {name}"}
 `
 }
-
 /** 打开文件夹（资源管理器） */
 app.post('/open-folder', async (c) => {
   const { target } = await c.req.json()

@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { PlayIcon, SquareIcon } from '@lucide/vue'
+import {
+  PlayIcon,
+  SquareIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 

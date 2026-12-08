@@ -25,6 +25,7 @@ import {
   type TrashEntry,
 } from '@/lib/host-api'
 import {
+  adapterHealth,
   backendAvailable,
   listAdapters as listLiveAdapters,
   listTasks as listBackendTasks,
@@ -64,6 +65,8 @@ interface CatalogState {
   loading: boolean
   hostOnline: boolean
   backendOnline: boolean
+  /** 是否至少完成过一次健康检查（避免首屏误报“未启动”） */
+  backendChecked: boolean
   lastError: string
   /** pluginId → config/adapters 文件名（删除/更新时用） */
   adapterRecordIds: Record<string, string>
@@ -214,6 +217,7 @@ export const useCatalogStore = defineStore('catalog', {
     loading: false,
     hostOnline: false,
     backendOnline: false,
+    backendChecked: false,
     lastError: '',
     adapterRecordIds: {},
   }),
@@ -290,31 +294,41 @@ export const useCatalogStore = defineStore('catalog', {
     async loadAll(options: { silent?: boolean } = {}) {
       if (!options.silent) this.loading = true
       try {
-        // backend 健康检查独立于数据加载：Host API 没就绪时不影响 backendOnline
-        const backendUp = await backendAvailable()
-
-        const [envs, records, plugins, composites] = await Promise.all([
+        // 全部并行：健康检查、配置、插件、实时 adapter
+        // Host API 没就绪时只影响对应数据，不影响 backendOnline
+        const [backendUp, envs, records, plugins, composites, liveRes] = await Promise.all([
+          backendAvailable(),
           listConfig<Environment>('environments').catch(() => null),
           listConfig<AdapterRecord>('adapters').catch(() => null),
           listPlugins().catch(() => null),
           listConfig<Skill>('skills').catch(() => null),
+          listLiveAdapters().catch(() => null),
         ])
 
         this.hostOnline = envs !== null || records !== null || plugins !== null
         this.backendOnline = backendUp
+        this.backendChecked = true
 
-        const live: LiveAdapter[] = backendUp
-          ? await listLiveAdapters().then((r) => r.adapters).catch(() => [])
-          : []
+        const live: LiveAdapter[] = liveRes?.adapters ?? []
         const liveById = new Map(live.map((a) => [a.id, a]))
         const recordList = records ?? []
         const pluginList = plugins ?? []
 
         const adapterRecordIds: Record<string, string> = {}
-        const adapters: Adapter[] = pluginList.map((plugin) => {
-          const record = findRecord(recordList, plugin.id)
-          if (record) adapterRecordIds[plugin.id] = record.id
-          const info = liveById.get(plugin.id)
+        // plugin 目录 ∪ config 记录：Web 接入没有 plugin 目录，只有配置记录
+        const adapterIds: string[] = [
+          ...pluginList.map((plugin) => plugin.id),
+          ...recordList
+            .map((record) => String(record.id ?? ''))
+            .filter((id) => id && !pluginList.some((plugin) => plugin.id === id)),
+        ]
+        const adapters: Adapter[] = adapterIds.map((adapterId) => {
+          const plugin = pluginList.find((item) => item.id === adapterId) ?? { id: adapterId, updatedAt: '' }
+          const record = findRecord(recordList, adapterId)
+          if (record) adapterRecordIds[adapterId] = record.id
+          const info = liveById.get(adapterId)
+          const runtimeType = String(record?.runtimeType ?? info?.runtime ?? 'embedded')
+          const isWeb = runtimeType === 'web_service' || runtimeType === 'external_api'
           const overrides =
             (record?.skillOverrides as Record<string, { enabled?: boolean }> | undefined) ?? {}
           // 平台记录（刷新时写入的快照）优先；它才是 UI 的稳定来源，
@@ -325,12 +339,14 @@ export const useCatalogStore = defineStore('catalog', {
             const ov = overrides?.[String(item?.id)]
             return ov && typeof ov.enabled === 'boolean' ? { ...item, enabled: ov.enabled } : item
           })
+          const hasSkills = (recordSkills.length || (info?.skills ?? []).length) > 0
+          const synced = Boolean(record?.syncedAt || info?.syncedAt)
           return {
-            id: plugin.id,
-            name: String(record?.name ?? plugin.id),
+            id: adapterId,
+            name: String(record?.name ?? adapterId),
             description: String(record?.description ?? ''),
-            projectPath: String(record?.projectPath ?? `plugin/${plugin.id}`),
-            runtimeId: `rt_${plugin.id}`,
+            projectPath: String(record?.projectPath ?? `plugin/${adapterId}`),
+            runtimeId: `rt_${adapterId}`,
             environmentId: String(record?.environmentId ?? info?.environmentId ?? ''),
             status: mapStatus(info?.status),
             version: String(record?.version ?? info?.version ?? '1.0.0'),
@@ -340,11 +356,23 @@ export const useCatalogStore = defineStore('catalog', {
             lastHealthCheckAt: info?.syncedAt || undefined,
             createdAt: String(record?.createdAt ?? plugin.updatedAt ?? nowIso()),
             updatedAt: String(record?.updatedAt ?? plugin.updatedAt ?? nowIso()),
-            bound: Boolean(record?.environmentId ?? info?.environmentId),
+            runtimeType,
+            // 已创建但还没拉通过：没有 skill 也没同步过
+            pending: !hasSkills && !synced,
+            // Web 接入不需要 Environment 绑定
+            bound: isWeb || Boolean(record?.environmentId ?? info?.environmentId),
             profile: (info?.profile as Record<string, unknown>) ?? {},
             pythonHint: String(info?.pythonHint ?? ''),
             startupSkills: (record?.startupSkills as string[]) ?? undefined,
             skillOverrides: overrides,
+            baseUrl: String(record?.baseUrl ?? info?.baseUrl ?? ''),
+            prefix: String(record?.prefix ?? info?.prefix ?? ''),
+            apiKey: String(record?.apiKey ?? ''),
+            sdkVersion: String(record?.sdkVersion ?? info?.sdkVersion ?? ''),
+            integration: String(record?.integration ?? info?.integration ?? '') as
+              | 'direct'
+              | 'adapter'
+              | '',
             ...({ skills } as Record<string, unknown>),
           } as Adapter
         })
@@ -453,6 +481,7 @@ export const useCatalogStore = defineStore('catalog', {
         const alive = await backendAvailable()
         const wasOnline = this.backendOnline
         this.backendOnline = alive
+        this.backendChecked = true
 
         // 后端离线：1.5s 后重试（快速感知上线）
         if (!alive) {
@@ -463,7 +492,8 @@ export const useCatalogStore = defineStore('catalog', {
         if (firstTick || !wasOnline) {
           // 首次 tick 或后端刚上线：全量加载
           firstTick = false
-          await this.loadAll({ silent: true })
+          // 避免与 App.vue 的首次 loadAll 并发重复请求
+          if (!this.loading) await this.loadAll({ silent: true })
           lastStatuses = this.adapters
             .map((a) => `${a.id}:${a.status}`)
             .sort()
@@ -635,6 +665,20 @@ export const useCatalogStore = defineStore('catalog', {
       return ok
     },
 
+    /** Web 接入的连接检测：成功返回 true，失败写入 lastError */
+    async checkAdapterHealth(id: string): Promise<boolean> {
+      try {
+        const res = await adapterHealth(id)
+        this.backendOnline = true
+        this.patchAdapter(id, res.adapter)
+        this.lastError = ''
+        return Boolean(res.online)
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : String(err)
+        return false
+      }
+    },
+
     patchAdapter(id: string, live: LiveAdapter) {
       const adapter = this.adapters.find((a) => a.id === id)
       if (!adapter) return
@@ -689,7 +733,10 @@ export const useCatalogStore = defineStore('catalog', {
           existing.runtimeType ??
           this.runtimeById(adapter.runtimeId)?.type ??
           'embedded',
-        projectPath: adapter.projectPath,
+        projectPath: patch.projectPath ?? adapter.projectPath,
+        ...(patch.baseUrl !== undefined ? { baseUrl: patch.baseUrl } : {}),
+        ...(patch.prefix !== undefined ? { prefix: patch.prefix } : {}),
+        ...(patch.apiKey !== undefined ? { apiKey: patch.apiKey } : {}),
         updatedAt: nowIso(),
       })
       if (ok) await this.loadAll()

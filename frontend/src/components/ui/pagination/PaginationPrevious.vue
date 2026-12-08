@@ -3,7 +3,9 @@ import type { PaginationPrevProps } from 'reka-ui'
 
 import type { HTMLAttributes } from 'vue'
 import type { ButtonVariants } from '@/components/ui/button'
-import { ChevronLeftIcon } from '@lucide/vue'
+import {
+  ChevronLeftIcon,
+} from '@lucide/vue'
 import { reactiveOmit } from '@vueuse/core'
 import { cn } from 'cn'
 import { PaginationPrev, useForwardProps } from 'reka-ui'

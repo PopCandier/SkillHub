@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { ArchiveIcon, Trash2Icon, XIcon } from '@lucide/vue'
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  Trash2Icon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -49,9 +53,8 @@ watch(
       </DialogHeader>
 
       <DialogFooter class="gap-2 sm:justify-between">
-        <Button variant="ghost" size="sm" :disabled="props.busy" @click="emit('update:open', false)">
-          <XIcon />
-          取消
+        <Button class="mr-auto" variant="ghost" size="sm" :disabled="props.busy" @click="emit('update:open', false)">
+          <ArrowLeftIcon />
         </Button>
 
         <div class="flex flex-wrap items-center justify-end gap-2">

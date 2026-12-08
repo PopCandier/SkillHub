@@ -261,7 +261,7 @@ async function confirmDelete() {
   <div class="flex flex-col gap-4">
     <PageHeader title="Skill" description="创建、配置和管理可供 Agent 调用的能力。">
       <template #meta>
-        <Badge v-if="!catalog.backendOnline" variant="outline" class="border-amber-500 text-amber-600 dark:text-amber-400">
+        <Badge v-if="catalog.backendChecked && !catalog.backendOnline" variant="outline" class="border-amber-500 text-amber-600 dark:text-amber-400">
           Controller 未启动，启停/调用不可用
         </Badge>
       </template>
@@ -277,7 +277,7 @@ async function confirmDelete() {
       </template>
     </PageHeader>
 
-    <div v-if="!catalog.backendOnline" class="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+    <div v-if="catalog.backendChecked && !catalog.backendOnline" class="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
       <CircleAlertIcon class="mt-0.5 size-4 shrink-0" />
       <div>
         <p class="font-medium">Controller 未启动，Skill 的启用与调用暂不可用</p>

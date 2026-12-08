@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { PowerIcon, XIcon, RefreshCwIcon } from '@lucide/vue'
+import {
+  PowerIcon,
+  RefreshCwIcon,
+  ArrowLeftIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -34,9 +38,8 @@ const emit = defineEmits<{
       </DialogHeader>
 
       <DialogFooter>
-        <Button variant="outline" size="sm" :disabled="props.busy" @click="emit('update:open', false)">
-          <XIcon />
-          取消
+        <Button class="mr-auto" variant="outline" size="sm" :disabled="props.busy" @click="emit('update:open', false)">
+          <ArrowLeftIcon />
         </Button>
         <Button variant="destructive" size="sm" :disabled="props.busy" @click="emit('confirm')">
           <RefreshCwIcon v-if="props.busy" class="animate-spin" />

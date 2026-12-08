@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BellIcon, LogOutIcon, RefreshCwIcon, SettingsIcon, UserRoundIcon } from '@lucide/vue'
+import {
+  BellIcon,
+  LogOutIcon,
+  RefreshCwIcon,
+  SettingsIcon,
+  UserRoundIcon,
+} from '@lucide/vue'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'

@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { SearchIcon, SlidersHorizontalIcon, XIcon } from '@lucide/vue'
+import {
+  SearchIcon,
+  SlidersHorizontalIcon,
+  XIcon,
+} from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import SelectField from '@/components/common/SelectField.vue'

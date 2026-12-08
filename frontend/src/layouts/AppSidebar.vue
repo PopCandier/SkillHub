@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { SparklesIcon } from '@lucide/vue'
+import {
+  SparklesIcon,
+} from '@lucide/vue'
 import {
   Sidebar,
   SidebarContent,

@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { BanIcon, CircleXIcon, CopyIcon, EyeIcon, RefreshCwIcon, SparklesIcon } from '@lucide/vue'
+import {
+  BanIcon,
+  CircleXIcon,
+  CopyIcon,
+  EyeIcon,
+  RefreshCwIcon,
+  SparklesIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {

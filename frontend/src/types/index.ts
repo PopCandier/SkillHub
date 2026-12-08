@@ -111,6 +111,20 @@ export interface Adapter {
   pythonHint?: string
   /** 启动 Adapter 时默认启用的 Skill key 列表（启动配置） */
   startupSkills?: string[]
+  /** 接入方式（embedded / web_service / external_api / local_script） */
+  runtimeType?: string
+  /** 已创建但尚未调通（没有 Skill 也没同步过） */
+  pending?: boolean
+  /** Web 接入：服务地址（如 http://127.0.0.1:9000） */
+  baseUrl?: string
+  /** Web 接入：接口前缀（默认 /skillhub） */
+  prefix?: string
+  /** Web 接入：与服务端共享的密钥 */
+  apiKey?: string
+  /** Web 接入：SDK 版本 */
+  sdkVersion?: string
+  /** Web 接入：direct（直连 SDK）| adapter（写 adapter.py 代理） */
+  integration?: 'direct' | 'adapter'
   /** skill 启停覆盖（adapter 就绪时不应有 {enabled:false}） */
   skillOverrides?: Record<string, { enabled?: boolean }>
 }

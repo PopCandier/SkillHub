@@ -141,6 +141,34 @@ class AdapterProcess:
         # workspace 管理器
         self.workspace = WorkspaceManager(self.id, self.dir)
 
+        # ── 运行时类型：embedded（SDK 进程）/ web_service / external_api（HTTP 接入）──
+        self._apply_runtime(meta)
+
+    def _apply_runtime(self, meta: dict) -> None:
+        self.runtime = str(meta.get("runtime") or "embedded")
+        # integration: adapter（写 adapter.py，平台起进程）| direct（直连服务端 SDK）
+        # 兼容旧记录：web 类型 + 有 baseUrl + 没有 adapter.py → 直连
+        legacy_direct = bool(meta.get("baseUrl")) and not (self.dir / "adapter.py").is_file()
+        default_integration = (
+            "direct"
+            if self.runtime in ("web_service", "external_api") and legacy_direct
+            else "adapter"
+        )
+        self.integration = str(meta.get("integration") or default_integration)
+        # 只有「直连」才走 web 执行器；adapter 代理走普通进程
+        self.is_web = (
+            self.runtime in ("web_service", "external_api")
+            and self.integration == "direct"
+        )
+        self.base_url = str(meta.get("baseUrl") or "").rstrip("/")
+        self.prefix = "/" + str(meta.get("prefix") or "/skillhub").strip("/")
+        self.api_key = str(meta.get("apiKey") or "")
+        self.sdk_version = str(meta.get("sdkVersion") or "")
+
+    def update_meta(self, meta: dict) -> None:
+        self.meta = meta
+        self._apply_runtime(meta)
+
     # ───────────────── 解释器解析 ─────────────────
 
     def resolved_python(self) -> tuple[str, str]:
@@ -169,6 +197,9 @@ class AdapterProcess:
     # ───────────────── 生命周期 ─────────────────
 
     def start(self, wait_ready: bool = True) -> dict:
+        if getattr(self, "is_web", False):
+            with self._lock:
+                return self._start_web(wait_ready)
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return self.snapshot()
@@ -186,7 +217,13 @@ class AdapterProcess:
                 self.last_error = f"缺少 adapter.py：{entry}"
                 raise ManagerError(self.last_error)
 
-            if not self.meta.get("environmentId") and not os.environ.get("SKILLHUB_PYTHON"):
+            # local_script 不需要 Environment：直接用 Controller 自己的解释器
+            needs_env = self.runtime != "local_script"
+            if (
+                needs_env
+                and not self.meta.get("environmentId")
+                and not os.environ.get("SKILLHUB_PYTHON")
+            ):
                 self.status = "error"
                 self.last_error = "未绑定 Environment：请先在 Adapter 详情里选择运行环境"
                 raise ManagerError(self.last_error)
@@ -268,6 +305,11 @@ class AdapterProcess:
 
     def stop(self) -> dict:
         with self._lock:
+            if getattr(self, "is_web", False):
+                self.status = "stopped"
+                self.started_at = None
+                self._append_log("SYS", "Web 接入已断开（服务本身不受影响）")
+                return self.snapshot()
             if self._proc is None:
                 self.status = "stopped"
                 return self.snapshot()
@@ -310,6 +352,8 @@ class AdapterProcess:
             self.pid = None
 
     def _refresh_state(self) -> None:
+        if getattr(self, "is_web", False):
+            return
         proc = self._proc
         if proc is None or proc.poll() is None:
             return
@@ -408,6 +452,196 @@ class AdapterProcess:
 
     # ───────────────── HTTP 客户端 ─────────────────
 
+
+    # ───────────────── Web 接入（web_service / external_api）─────────────────
+
+    def _web_url(self, suffix: str) -> str:
+        if not self.base_url:
+            raise ManagerError(f"Adapter {self.id} 未配置 Base URL")
+        return f"{self.base_url}{self.prefix}{suffix}"
+
+    def _web_headers(self) -> dict:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["X-SkillHub-Key"] = self.api_key
+        return headers
+
+    def _web_get(self, suffix: str, timeout: float = 5) -> dict:
+        req = urllib.request.Request(
+            self._web_url(suffix), method="GET", headers=self._web_headers()
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8-sig"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            if exc.code == 401:
+                raise ManagerError(
+                    "未授权（401）：API Key 与服务端不一致，请检查 Adapter 配置里的 API Key"
+                ) from exc
+            raise ManagerError(
+                f"Web 服务返回 HTTP {exc.code}：{raw[:200] or exc.reason}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", None) or exc
+            raise ManagerError(
+                f"无法连接 Web 服务 {self.base_url}{self.prefix}：{reason}"
+            ) from exc
+
+    def _web_post(self, suffix: str, payload: dict, timeout: float = 30) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self._web_url(suffix), data=data, method="POST", headers=self._web_headers()
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8-sig"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            try:
+                return json.loads(raw)
+            except ValueError as parse_exc:
+                raise ManagerError(
+                    f"Web 服务返回 HTTP {exc.code}：{raw[:200]}"
+                ) from parse_exc
+
+    def _start_web(self, wait_ready: bool = True) -> dict:
+        """web 接入没有进程：只做健康检查。"""
+        if not self.base_url:
+            self.status = "error"
+            self.last_error = "未配置 Base URL：请到 Adapter 详情填写 Web 地址"
+            raise ManagerError(self.last_error)
+        try:
+            payload = self._web_get("/health", timeout=5)
+        except ManagerError as exc:
+            self.status = "error"
+            self.last_error = str(exc)
+            raise ManagerError(self.last_error) from exc
+        except Exception as exc:  # noqa: BLE001
+            self.status = "error"
+            self.last_error = f"Web 服务不可达：{exc}"
+            raise ManagerError(self.last_error) from exc
+        if not payload.get("ok", True):
+            self.status = "error"
+            self.last_error = "Web 服务健康检查未通过"
+            raise ManagerError(self.last_error)
+        self.status = "ready"
+        self.started_at = _now()
+        self.pid = None
+        self.port = None
+        self.last_error = ""
+        self.sdk_version = str(payload.get("sdk_version") or self.sdk_version or "")
+        self._append_log(
+            "SYS",
+            f"Web 接入就绪：{self.base_url}{self.prefix}（SDK {self.sdk_version or '?'}）",
+        )
+        return self.snapshot()
+
+    def _web_fetch_skills(self) -> list[dict]:
+        payload = self._web_get("/skills", timeout=10)
+        schema = payload.get("schema_version")
+        if schema is not None and int(schema) != 1:
+            raise ManagerError(f"Web SDK schema_version 不支持：{schema}（平台支持 1）")
+        raw = payload.get("skills")
+        if not isinstance(raw, list):
+            raise ManagerError("Web 服务 /skills 返回格式不正确（缺少 skills 数组）")
+
+        normalized: list[dict] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            normalized.append(
+                {
+                    "id": str(item.get("id") or ""),
+                    "name": str(item.get("name") or item.get("id") or ""),
+                    "description": str(item.get("description") or ""),
+                    "category": str(item.get("category") or ""),
+                    "version": str(item.get("version") or "1.0.0"),
+                    "parameters": item.get("params") or item.get("parameters") or [],
+                    "returns": item.get("returns") or [],
+                    "execution": item.get("execution")
+                    or {
+                        "mode": "sync",
+                        "timeout_seconds": 120,
+                        "max_concurrency": 1,
+                    },
+                }
+            )
+
+        overrides = self.manager.adapter_config(self.id).get("skillOverrides") or {}
+        if isinstance(overrides, dict):
+            normalized = apply_overrides(normalized, overrides)
+        self.live_skills = normalized
+        self.sdk_version = str(payload.get("sdk_version") or self.sdk_version or "")
+        self.status = "ready"
+        return normalized
+
+    def _refresh_web(self) -> dict:
+        old = {str(s.get("id")): s for s in (self.meta.get("skills") or []) if isinstance(s, dict)}
+        skills = self._web_fetch_skills()
+        new = {str(s.get("id")): s for s in skills}
+        diff = {
+            "added": [k for k in new if k not in old],
+            "removed": [k for k in old if k not in new],
+            "changed": [
+                k for k in new if k in old and _skill_signature(old[k]) != _skill_signature(new[k])
+            ],
+        }
+        self.meta["skills"] = skills
+        self.meta["syncedAt"] = _now()
+        self.meta["sdkVersion"] = self.sdk_version
+        return {
+            "adapter": self.snapshot(),
+            "skills": skills,
+            "diff": diff,
+            "restarted": False,
+            "syncedAt": self.meta.get("syncedAt"),
+            "runtime": self.runtime,
+            "sdkVersion": self.sdk_version,
+            "online": True,
+        }
+
+    def _call_web(self, skill_id: str, params: dict, timeout: float | None = None) -> dict:
+        override = (self.manager.adapter_config(self.id).get("skillOverrides") or {}).get(skill_id)
+        if isinstance(override, dict) and override.get("enabled") is False:
+            return {
+                "success": False,
+                "request_id": f"req_{int(time.time() * 1000)}",
+                "adapter_id": self.id,
+                "skill_id": skill_id,
+                "data": None,
+                "error": {
+                    "code": "SKILL_DISABLED",
+                    "message": "该 Skill 已被平台禁用",
+                    "details": None,
+                    "retryable": False,
+                },
+                "metadata": {"duration_ms": 0, "runtime": self.runtime},
+            }
+
+        request_id = f"req_{int(time.time() * 1000)}"
+        wait = float(timeout or (self.limits.get("request_timeout_seconds") or 120) + 15)
+        try:
+            payload = self._web_post(
+                "/invoke",
+                {"skill_id": skill_id, "request_id": request_id, "params": params},
+                timeout=wait,
+            )
+        except ManagerError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise ManagerError(f"调用 Web 服务失败：{exc}") from exc
+
+        return {
+            "success": bool(payload.get("ok")),
+            "request_id": payload.get("request_id") or request_id,
+            "adapter_id": self.id,
+            "skill_id": skill_id,
+            "data": payload.get("data"),
+            "error": payload.get("error"),
+            "metadata": {"duration_ms": 0, "runtime": self.runtime},
+        }
+
     def _url(self, path: str) -> str:
         if not self.port:
             raise ManagerError("adapter 未运行")
@@ -437,6 +671,9 @@ class AdapterProcess:
         平台侧的启用/禁用覆盖（config 里的 skillOverrides）会合并进 enabled 字段，
         被禁用的 Skill 仍会出现在列表里，但 execute 会拒绝执行。
         """
+        if getattr(self, "is_web", False):
+            return self._web_fetch_skills()
+
         self._refresh_state()
         if self._proc is None or self.status != "ready":
             self.start(wait_ready=True)
@@ -452,7 +689,14 @@ class AdapterProcess:
         return skills
 
     def refresh(self) -> dict:
-        """重启进程 → 重新 import → 对比新旧 Skill。"""
+        """重新 import adapter.py → 对比新旧 Skill。
+
+        为了读取 Skill 元数据必须短暂启动进程；刷新结束后恢复到刷新前的状态
+        （之前是停止的就再停掉），由用户决定何时启动。
+        """
+        if getattr(self, "is_web", False):
+            return self._refresh_web()
+
         old = {str(s.get("id")): s for s in (self.meta.get("skills") or []) if isinstance(s, dict)}
         was_running = self._proc is not None and self._proc.poll() is None
         if was_running:
@@ -471,6 +715,20 @@ class AdapterProcess:
         }
         self.meta["skills"] = skills
         self.meta["syncedAt"] = _now()
+
+        # 刷新前是停止的 → 读完就停，不替用户启动
+        if not was_running:
+            self.stop()
+
+        # 同步 IDE 提示副本（失败不影响刷新）
+        try:
+            from .hint import generate, sync_gitignore
+
+            generate(self.dir)
+            sync_gitignore(self.dir)
+        except Exception:  # noqa: BLE001
+            pass
+
         return {
             "adapter": self.snapshot(),
             "skills": skills,
@@ -481,6 +739,11 @@ class AdapterProcess:
 
     def health(self) -> dict:
         self._refresh_state()
+        if getattr(self, "is_web", False):
+            try:
+                return self._web_get("/health", timeout=3)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "status": self.status, "error": str(exc)}
         if self._proc is None:
             return {"ok": False, "status": self.status, "error": "未运行"}
         try:
@@ -507,6 +770,9 @@ class AdapterProcess:
                 "metadata": {"duration_ms": 0},
             }
 
+        if getattr(self, "is_web", False):
+            return self._call_web(skill_id, params, timeout)
+
         self._refresh_state()
         if self._proc is None or self.status != "ready":
             self.start(wait_ready=True)
@@ -524,12 +790,15 @@ class AdapterProcess:
 
     def snapshot(self) -> dict:
         self._refresh_state()
-        python, source = self.python_exe, self.python_source
-        if not python:
-            try:
-                python, source = self.resolved_python()
-            except ManagerError as exc:
-                python, source = "", f"解析失败：{exc}"
+        if getattr(self, "is_web", False):
+            python, source = "", "web"
+        else:
+            python, source = self.python_exe, self.python_source
+            if not python:
+                try:
+                    python, source = self.resolved_python()
+                except ManagerError as exc:
+                    python, source = "", f"解析失败：{exc}"
 
         base = self.live_skills or self.meta.get("skills") or []
         overrides = self.manager.adapter_config(self.id).get("skillOverrides") or {}
@@ -545,7 +814,9 @@ class AdapterProcess:
             "runtime": self.meta.get("runtime") or "embedded",
             "lifecycle": self.meta.get("lifecycle") or "resident",
             "environmentId": self.meta.get("environmentId") or "",
-            "bound": bool(self.meta.get("environmentId")),
+            "bound": bool(self.meta.get("environmentId"))
+            or bool(getattr(self, "is_web", False))
+            or self.runtime == "local_script",
             "profile": self.meta.get("profile") or {},
             "pythonHint": self.meta.get("pythonHint") or "",
             "status": self.status,
@@ -557,6 +828,10 @@ class AdapterProcess:
             "syncedAt": self.meta.get("syncedAt") or "",
             "limits": self.limits,
             "pluginPath": str(self.dir),
+            "baseUrl": self.base_url if getattr(self, "is_web", False) else "",
+            "prefix": self.prefix if getattr(self, "is_web", False) else "",
+            "sdkVersion": self.sdk_version if getattr(self, "is_web", False) else "",
+            "integration": getattr(self, "integration", "adapter"),
             "startedAt": self.started_at,
             "lastError": self.last_error,
             "uptimeSeconds": self._uptime(),
@@ -564,6 +839,13 @@ class AdapterProcess:
         }
 
     def _uptime(self) -> int | None:
+        if getattr(self, "is_web", False):
+            if self.started_at is None:
+                return None
+            try:
+                return int(time.time() - datetime.fromisoformat(self.started_at).timestamp())
+            except ValueError:
+                return None
         if self._proc is None or self.started_at is None:
             return None
         try:
@@ -655,6 +937,11 @@ class Manager:
             "limits": cfg.get("limits") or {},
             "skills": skills,
             "syncedAt": cfg.get("syncedAt") or "",
+            "baseUrl": str(cfg.get("baseUrl") or ""),
+            "prefix": str(cfg.get("prefix") or "/skillhub"),
+            "apiKey": str(cfg.get("apiKey") or ""),
+            "sdkVersion": str(cfg.get("sdkVersion") or ""),
+            "integration": str(cfg.get("integration") or ""),
         }
 
     # ───────────────── 发现 ─────────────────
@@ -672,6 +959,40 @@ class Manager:
                 continue
             found.append(entry)
         return found
+
+    def _web_adapter_ids(self) -> list[str]:
+        """config 里声明为 web 接入、且填了 baseUrl 的 adapter。"""
+        ids: list[str] = []
+        adapters_dir = self.config_dir / "adapters"
+        if not adapters_dir.is_dir():
+            return ids
+        for path in sorted(adapters_dir.glob("*.json")):
+            data = _read_json(path, {}) or {}
+            runtime = data.get("runtimeType")
+            if not runtime:
+                raw = data.get("runtime")
+                if isinstance(raw, dict):
+                    runtime = raw.get("type")
+                elif isinstance(raw, str):
+                    runtime = raw
+            legacy_direct = not (self.plugin_dir / str(data.get("id") or path.stem) / "adapter.py").is_file()
+            integration = str(
+                data.get("integration")
+                or (
+                    "direct"
+                    if runtime in ("web_service", "external_api")
+                    and data.get("baseUrl")
+                    and legacy_direct
+                    else "adapter"
+                )
+            )
+            if (
+                runtime in ("web_service", "external_api")
+                and integration == "direct"
+                and data.get("baseUrl")
+            ):
+                ids.append(str(data.get("id") or path.stem))
+        return ids
 
     def _sync(self) -> None:
         seen: set[str] = set()
@@ -695,30 +1016,40 @@ class Manager:
                     meta["syncedAt"] = proc.meta.get("syncedAt") or meta.get("syncedAt") or ""
                 proc.meta = meta
 
-        # 孤儿进程检测只在 Controller 启动时跑一次（_orphan_checked 标志）
+        # 懒加载：默认所有 adapter 都是 stopped，只有用户/Agent 调用时才启动。
+        # 需要认领上次遗留的进程时，设置 SKILLHUB_ADOPT_ORPHANS=1。
         if not self._orphan_checked:
             self._orphan_checked = True
-            now_ts = time.time()
-            # 清理 60 秒前的记录
-            self._recently_stopped = {
-                k: v for k, v in self._recently_stopped.items()
-                if now_ts - v < 60
-            }
-            for adapter_id in list(self._adapters):
-                # 跳过最近停止的 adapter（进程可能还没完全死）
-                if adapter_id in self._recently_stopped:
-                    continue
-                proc = self._adapters[adapter_id]
-                if proc.status == "stopped" and proc._proc is None:
-                    pid = self._find_orphan_pid(adapter_id)
-                    if pid:
-                        proc.status = "ready"
-                        proc.pid = pid
-                        proc.started_at = _now()
-                        proc.last_error = ""
-                        port = self._probe_adapter_port(adapter_id)
-                        if port:
-                            proc.port = port
+            if os.environ.get("SKILLHUB_ADOPT_ORPHANS") == "1":
+                now_ts = time.time()
+                self._recently_stopped = {
+                    k: v for k, v in self._recently_stopped.items()
+                    if now_ts - v < 60
+                }
+                for adapter_id in list(self._adapters):
+                    if adapter_id in self._recently_stopped:
+                        continue
+                    proc = self._adapters[adapter_id]
+                    if proc.status == "stopped" and proc._proc is None:
+                        pid = self._find_orphan_pid(adapter_id)
+                        if pid:
+                            proc.status = "ready"
+                            proc.pid = pid
+                            proc.started_at = _now()
+                            proc.last_error = ""
+                            port = self._probe_adapter_port(adapter_id)
+                            if port:
+                                proc.port = port
+
+        # Web 接入：没有 plugin 目录，靠 config 记录里的 baseUrl
+        for web_id in self._web_adapter_ids():
+            seen.add(web_id)
+            meta = self.adapter_meta(web_id)
+            proc = self._adapters.get(web_id)
+            if proc is None:
+                self._adapters[web_id] = AdapterProcess(self, meta, self.plugin_dir / web_id)
+            else:
+                proc.update_meta(meta)
 
         for adapter_id in list(self._adapters):
             if adapter_id not in seen:
@@ -771,6 +1102,36 @@ class Manager:
         with self._lock:
             self._sync()
             return [proc.snapshot() for proc in self._adapters.values()]
+
+    # ───────────────── Web 心跳 ─────────────────
+
+    def check_web_adapters(self) -> dict[str, str]:
+        """探测所有 web adapter 的 /health，更新 status（ready=在线 / stopped=离线）。
+
+        前端、Agent、外部工具都能通过 adapters 列表看到结果。
+        """
+        results: dict[str, str] = {}
+        with self._lock:
+            self._sync()
+            procs = [
+                proc for proc in self._adapters.values() if getattr(proc, "is_web", False)
+            ]
+        for proc in procs:
+            try:
+                payload = proc._web_get("/health", timeout=3)
+                online = bool(payload.get("ok", True))
+            except Exception:  # noqa: BLE001
+                online = False
+            proc.status = "ready" if online else "stopped"
+            if online:
+                proc.sdk_version = str(payload.get("sdk_version") or proc.sdk_version or "")
+                if not proc.started_at:
+                    proc.started_at = _now()
+            else:
+                proc.started_at = None
+                proc.last_error = "Web 服务离线（健康检查失败）"
+            results[proc.id] = proc.status
+        return results
 
     def get(self, adapter_id: str) -> AdapterProcess:
         with self._lock:

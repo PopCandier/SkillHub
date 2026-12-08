@@ -397,7 +397,9 @@ def _load_module(adapter_dir: Path):
     if not entry.is_file():
         raise SystemExit(f"缺少 adapter.py：{entry}")
 
-    sys.path.insert(0, str(adapter_dir))
+    # append 而不是 insert(0)：adapter 目录里的 skillhub_sdk/ 只是 IDE 提示副本，
+    # 平台真实 SDK 必须优先，否则副本会覆盖运行时实现。
+    sys.path.append(str(adapter_dir))
     spec = importlib.util.spec_from_file_location("skillhub_adapter_entry", entry)
     if spec is None or spec.loader is None:
         raise SystemExit(f"无法加载：{entry}")

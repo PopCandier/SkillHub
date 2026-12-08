@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BlocksIcon, BoxesIcon, PencilIcon, RefreshCwIcon, Trash2Icon } from '@lucide/vue'
+import {
+  BlocksIcon,
+  BoxesIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  ArrowLeftIcon,
+} from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -466,7 +473,7 @@ async function confirmDelete() {
         </div>
 
         <DialogFooter>
-          <Button variant="outline" size="sm" @click="editOpen = false">取消</Button>
+          <Button class="mr-auto" variant="outline" size="sm" @click="editOpen = false"><ArrowLeftIcon /></Button>
           <Button size="sm" @click="saveEdit">保存</Button>
         </DialogFooter>
       </DialogContent>

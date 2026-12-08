@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import {
+  ArrowLeftIcon,
+} from '@lucide/vue'
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -39,7 +42,14 @@ const emit = defineEmits<{ 'update:modelValue': [boolean]; confirm: [] }>()
       </AlertDialogHeader>
 
       <AlertDialogFooter>
-        <AlertDialogCancel @click="emit('update:modelValue', false)">{{ props.cancelLabel }}</AlertDialogCancel>
+        <AlertDialogCancel
+          class="mr-auto"
+          :aria-label="props.cancelLabel"
+          :title="props.cancelLabel"
+          @click="emit('update:modelValue', false)"
+        >
+          <ArrowLeftIcon />
+        </AlertDialogCancel>
         <AlertDialogAction
           :class="
             cn(

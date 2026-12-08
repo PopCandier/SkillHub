@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CircleCheckIcon, FileTextIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from '@lucide/vue'
+import {
+  CircleCheckIcon,
+  FileTextIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  ArrowLeftIcon,
+} from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -308,9 +315,8 @@ const outputIssueCount = computed(
     <PageHeader
       title="创建 Skill"
       description="Skill 元数据是能力定义的唯一可信来源，SKILL.md 将由它自动生成。"
-    >
+     :back="true">
       <template #actions>
-        <Button variant="outline" size="sm" @click="cancel">取消</Button>
         <Button size="sm" :disabled="saving" @click="submit">
           <RefreshCwIcon v-if="saving" class="animate-spin" />
           {{ saving ? '创建中…' : '创建 Skill' }}
@@ -612,7 +618,7 @@ const outputIssueCount = computed(
           · 待修正 {{ paramIssueCount + outputIssueCount }} 项
         </template>
       </span>
-      <Button variant="outline" size="sm" :disabled="saving" @click="cancel">取消</Button>
+      <Button class="mr-auto" variant="outline" size="sm" :disabled="saving" @click="cancel"><ArrowLeftIcon /></Button>
       <Button size="sm" :disabled="saving" @click="submit">
         <RefreshCwIcon v-if="saving" class="animate-spin" />
         {{ saving ? '创建中…' : '创建 Skill' }}

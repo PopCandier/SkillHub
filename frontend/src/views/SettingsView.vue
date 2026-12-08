@@ -12,6 +12,7 @@ import {
   ShieldCheckIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  ArrowLeftIcon,
 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -517,7 +518,7 @@ function confirmReset() {
         </div>
 
         <DialogFooter>
-          <Button variant="outline" size="sm" @click="tokenDialogOpen = false">取消</Button>
+          <Button class="mr-auto" variant="outline" size="sm" @click="tokenDialogOpen = false"><ArrowLeftIcon /></Button>
           <Button size="sm" @click="addToken">生成令牌</Button>
         </DialogFooter>
       </DialogContent>

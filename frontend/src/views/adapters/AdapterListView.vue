@@ -9,6 +9,7 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   PlayIcon,
+  PlugZapIcon,
   PlusIcon,
   RefreshCwIcon,
   SquareIcon,
@@ -135,7 +136,25 @@ async function refresh() {
   })
 }
 
+function isWebAdapter(adapter: Adapter) {
+  // 只有「直连 SDK」才没有进程可启停；代理型 Web 与普通 Adapter 一样
+  const web = adapter.runtimeType === 'web_service' || adapter.runtimeType === 'external_api'
+  return web && adapter.integration !== 'adapter'
+}
+
+/** Web 接入：检测连接（不能由平台启动进程） */
+async function checkConnection(adapter: Adapter) {
+  toast.info('正在检测连接…', { description: adapter.name })
+  const ok = await catalog.checkAdapterHealth(adapter.id)
+  if (ok) toast.success('连接正常', { description: `${adapter.name} 在线` })
+  else toast.error('连接失败', { description: catalog.lastError || '服务不可达' })
+}
+
 async function toggleRun(adapter: Adapter) {
+  if (isWebAdapter(adapter)) {
+    await checkConnection(adapter)
+    return
+  }
   if (adapter.bound === false) {
     toast.error('请先绑定 Environment', { description: '打开详情页选择运行环境后再启动' })
     return
@@ -191,7 +210,7 @@ async function doDelete(mode: 'trash' | 'delete') {
   <div class="flex flex-col gap-4">
     <PageHeader title="Adapter" description="管理已接入的 AI 项目及其运行状态。">
       <template #meta>
-        <Badge v-if="!catalog.backendOnline" variant="outline" class="border-amber-500 text-amber-600 dark:text-amber-400">
+        <Badge v-if="catalog.backendChecked && !catalog.backendOnline" variant="outline" class="border-amber-500 text-amber-600 dark:text-amber-400">
           Controller 未启动，启停不可用
         </Badge>
       </template>
@@ -211,7 +230,7 @@ async function doDelete(mode: 'trash' | 'delete') {
       </template>
     </PageHeader>
 
-    <div v-if="!catalog.backendOnline" class="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+    <div v-if="catalog.backendChecked && !catalog.backendOnline" class="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
       <CircleAlertIcon class="mt-0.5 size-4 shrink-0" />
       <div>
         <p class="font-medium">Controller 未启动，Adapter 无法启动或停止</p>
@@ -276,7 +295,23 @@ async function doDelete(mode: 'trash' | 'delete') {
       </template>
 
       <template #cell-status="{ row }">
-        <StatusBadge :meta="ADAPTER_STATUS_META[(row as Adapter).status]" />
+        <div class="flex flex-wrap items-center gap-1">
+          <StatusBadge :meta="ADAPTER_STATUS_META[(row as Adapter).status]" />
+          <Badge
+            v-if="(row as Adapter).pending"
+            variant="outline"
+            class="border-amber-500 text-[10px] text-amber-600 dark:text-amber-400"
+          >
+            待接入
+          </Badge>
+          <Badge
+            v-if="isWebAdapter(row as Adapter)"
+            variant="outline"
+            class="text-[10px]"
+          >
+            {{ (row as Adapter).integration === 'adapter' ? '代理' : '直连' }}
+          </Badge>
+        </div>
       </template>
 
       <template #cell-updatedAt="{ row }">
@@ -289,11 +324,12 @@ async function doDelete(mode: 'trash' | 'delete') {
             variant="ghost"
             size="icon-sm"
             :disabled="catalog.isTransitioning((row as Adapter).id)"
-            :aria-label="(row as Adapter).status === 'ready' ? '停止' : '启动'"
-            :title="catalog.isTransitioning((row as Adapter).id) ? '启动中…' : (row as Adapter).status === 'ready' ? '停止' : '启动'"
+            :aria-label="isWebAdapter(row as Adapter) ? '检测连接' : (row as Adapter).status === 'ready' ? '停止' : '启动'"
+            :title="isWebAdapter(row as Adapter) ? '检测连接' : (row as Adapter).status === 'ready' ? '停止' : '启动'"
             @click="toggleRun(row as Adapter)"
           >
             <RefreshCwIcon v-if="catalog.isTransitioning((row as Adapter).id)" class="animate-spin" />
+            <PlugZapIcon v-else-if="isWebAdapter(row as Adapter)" />
             <SquareIcon v-else-if="(row as Adapter).status === 'ready'" />
             <PlayIcon v-else />
           </Button>

@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import { cn } from '@/lib/utils'
 import PageHeader from '@/components/common/PageHeader.vue'
+import MarkdownView from '@/components/common/MarkdownView.vue'
 
 interface DocSection {
   id: string
@@ -240,6 +241,113 @@ def my_skill(request_id: str) -> dict:
 若 \`plugin/<id>/workspace\` 不可写（ACL 受限），SDK 自动降级到 \`data/workspace/<id>/\`。`,
   },
   {
+    id: 'http-skill',
+    title: 'HTTP Skill',
+    content: `# HTTP Skill（调用外部 API）
+
+Adapter 里给 \`@skill\` 加一个 \`http=\` 配置，请求由平台代发，**不用写 urllib / requests**。
+
+\`\`\`python
+@skill(
+    name="查询城市天气",
+    description="调用高德天气 API",
+    params=[{"name": "city", "type": "string", "required": True, "description": "城市名"}],
+    returns=[{"name": "weather", "type": "string"}],
+    http={
+        "method": "GET",
+        "url": "https://restapi.amap.com/v3/weather/weatherInfo",
+        "query": {"key": "\${env:AMAP_KEY}", "extensions": "base"},
+        "result": {"weather": "lives.0.weather"},
+    },
+)
+def city_weather(city: str): ...
+\`\`\`
+
+## 参数放置（in）
+
+| in | 行为 | 默认 |
+| --- | --- | --- |
+| \`query\` | 参数拼进 query string | GET |
+| \`json\` | 参数放进 JSON body | POST |
+| \`form\` | form-urlencoded | — |
+| \`path\` | 替换 URL 里的 \`{name}\` 占位 | — |
+
+## 固定字段
+
+\`\`\`python
+http={
+    "method": "POST",
+    "url": "https://api.example.com/v1/chat",
+    "in": "json",
+    "query": {"version": "2024-01"},            # 固定 query
+    "body": {"model": "gpt-4o"},                # 固定 body
+    "headers": {"Authorization": "Bearer \${env:TOKEN}"},
+    "timeout": 30,
+}
+\`\`\`
+
+## 两种产出方式（二选一）
+
+### ① result 映射（不写代码）
+
+\`\`\`python
+http={..., "result": {"weather": "lives.0.weather", "temp": "lives.0.temperature"}}
+def city_weather(city: str): ...
+\`\`\`
+
+路径语法：\`a.b.0.c\`（数组用下标），\`$\` 表示整个响应。取不到返回 \`null\`。
+
+### ② response 参数（写代码）
+
+\`\`\`python
+http={...}                                  # 不配 result
+def city_weather(city: str, response: dict):
+    live = response["lives"][0]
+    return {"weather": live["weather"], "tip": f"{city} {live['temperature']}°C"}
+\`\`\`
+
+平台把上游响应传给函数，**函数返回什么就是什么**。两者同时配置时以代码为准（\`result\` 被忽略）。
+
+## 附件（图片 / 文件）
+
+\`\`\`python
+params=[{"name": "image", "type": "image", "required": True}],
+http={
+    "method": "POST",
+    "url": "https://api.example.com/ocr",
+    "in": "json",
+    "files": {"image": "base64"},       # 读文件 → base64 → 放进 JSON 字段 image
+}
+\`\`\`
+
+\`\`\`python
+http={"in": "form", "files": {"image": "multipart"}}   # multipart/form-data 上传
+\`\`\`
+
+参数类型为 \`image\` / \`file\` 时，值是工作区里的文件路径（平台自动落地 Agent 上传的附件）。
+
+## 凭据
+
+用 \`\${env:变量名}\` 引用环境变量：
+
+\`\`\`python
+"headers": {"X-Api-Key": "\${env:API_KEY}"}
+\`\`\`
+
+- 变量配在 Adapter 绑定的 Environment 里
+- 未配置时直接报错，**不会发出空凭据**
+- 变量名不会出现在 SKILL.md / Agent 可见的元数据里
+
+## 错误映射
+
+| 上游 | 返回 |
+| --- | --- |
+| HTTP 4xx | \`INVALID_INPUT\`，带状态码与响应片段 |
+| HTTP 5xx | \`EXECUTION_FAILED\` |
+| 网络失败 / 超时 | \`EXECUTION_FAILED\` |
+`,
+  },
+  {
     id: 'composite',
     title: '组合 Skill',
     content: `# 组合 Skill
@@ -281,6 +389,97 @@ Content-Type: application/json
 组合 Skill 也支持 \`attachments\`，平台用第一个 step 的 Adapter 落盘。`,
   },
   {
+    id: 'local-script',
+    title: 'Local Script',
+    content: `# Local Script（调用本地命令行）
+
+Adapter 里用 \`script.run\` 执行本机脚本：占位符替换、编码兜底、超时、退出码检查都由 SDK 处理。
+
+\`\`\`python
+from skillhub_sdk import script, skill, startup
+
+@startup
+def prepare():
+    # 进程启动时执行一次：可注入临时环境变量、校验工具是否存在
+    import os
+    os.environ["TESSDATA_PREFIX"] = r"D:/tools/tesseract/tessdata"
+    if not script.which("tesseract"):
+        raise RuntimeError("未找到 tesseract")
+
+@skill(name="本地 OCR", params={"image": "image"},
+       returns=[{"name": "text", "type": "string"}])
+def run_ocr(image: ImagePath) -> dict:
+    result = script.run(
+        ["tesseract", "{image}", "stdout", "-l", "chi_sim"],
+        params={"image": image},
+        timeout=60,
+        parse="text",
+    )
+    return {"text": result["stdout"].strip()}
+\`\`\`
+
+## script.run
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| \`cmd\` | 必填 | **命令列表**（不支持字符串） |
+| \`params\` | \`{}\` | 替换命令里的 \`{name}\`（单层） |
+| \`cwd\` | workspace 根目录 | 工作目录 |
+| \`env\` | \`None\` | 追加变量，同名覆盖 |
+| \`stdin\` | \`None\` | 标准输入 |
+| \`timeout\` | \`60\` | 超时秒数 |
+| \`parse\` | \`"json"\` | \`json\` / \`text\` / \`lines\` |
+| \`check\` | \`True\` | 非零退出码是否抛错 |
+
+返回值：
+
+\`\`\`python
+{ "code": 0, "stdout": "...", "stderr": "", "parsed": {...}, "duration_ms": 42 }
+\`\`\`
+
+- 非 JSON 输出时 \`parsed\` 为 \`None\`
+- 超时 → \`EXECUTION_TIMEOUT\`
+- 非零退出码 → \`EXECUTION_FAILED\`（带 stderr 末尾）
+
+## 环境变量注入
+
+\`@startup\` 在 adapter 进程启动时执行一次，改 \`os.environ\` 后子进程自然继承：
+
+\`\`\`python
+@startup
+def prepare():
+    os.environ["MY_TOOL_HOME"] = r"D:/tools/mytool"
+\`\`\`
+
+只对单次调用生效的变量，用 \`script.run(env={...})\`。
+`,
+  },
+  {
+    id: 'sdk-hint',
+    title: 'SDK 提示副本',
+    content: `# SDK 提示副本（IDE 补全）
+
+创建 Adapter 时，平台会在 \`plugin/<id>/skillhub_sdk/\` 生成一份**纯声明的 SDK 副本**：
+
+- 编辑器里 \`from skillhub_sdk import skill\` 不再爆红
+- 悬停能看到参数、类型、文档说明
+- 可以跳转查阅
+
+## 它不是运行时代码
+
+- 平台把 Adapter 目录**追加**到 \`sys.path\` 末尾，真实 SDK 永远优先
+- 副本不参与执行，改了也不影响行为
+- 每次「更新 Adapter」会自动重新生成
+- 已自动加入 Adapter 的 \`.gitignore\`
+
+## 命令行手动生成
+
+\`\`\`bash
+python backend/tools/gen_sdk_hint.py --target plugin/<id>
+\`\`\`
+`,
+  },
+  {
     id: 'cli',
     title: 'CLI 一行调用',
     content: `# CLI 调用
@@ -309,13 +508,28 @@ python backend/tools/call_skill.py image_ocr --image a.png --json
 
 const activeId = ref('overview')
 const activeSection = computed(() => sections.find((s) => s.id === activeId.value) ?? sections[0])
+
+/** 当前章节的大纲（标题 → 锚点） */
+const outline = computed(() => {
+  const items: { id: string; level: number; text: string }[] = []
+  let idx = 0
+  for (const line of activeSection.value.content.split('\n')) {
+    const m = line.match(/^(#{1,4})\s+(.*)$/)
+    if (m) items.push({ id: `md-h-${idx++}`, level: m[1].length, text: m[2] })
+  }
+  return items.filter((it) => it.level >= 2)
+})
+
+function jumpTo(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 </script>
 
 <template>
   <div class="flex flex-col gap-4">
     <PageHeader title="平台 API" description="SkillHub 提供的 HTTP 接口文档，供 Agent / 外部工具接入。" />
 
-    <div class="grid gap-4 lg:grid-cols-[200px_1fr]">
+    <div class="grid gap-4 lg:grid-cols-[180px_1fr_170px]">
       <!-- 左侧目录 -->
       <nav class="flex flex-col gap-0.5">
         <button
@@ -333,12 +547,30 @@ const activeSection = computed(() => sections.find((s) => s.id === activeId.valu
         </button>
       </nav>
 
-      <!-- 右侧内容 -->
-      <div class="rounded-lg border border-border bg-card p-6 min-h-[500px]">
-        <div class="prose prose-sm max-w-none whitespace-pre-wrap text-sm leading-relaxed font-mono">
-          {{ activeSection.content }}
-        </div>
+      <!-- 中间内容 -->
+      <div class="min-h-[500px] max-h-[calc(100vh-220px)] overflow-y-auto rounded-lg border border-border bg-card p-6">
+        <MarkdownView :source="activeSection.content" />
       </div>
+
+      <!-- 右侧大纲 -->
+      <aside class="hidden lg:block">
+        <div class="sticky top-20 flex flex-col gap-1 border-l border-border pl-3">
+          <p class="mb-1 text-xs font-medium text-muted-foreground">大纲</p>
+          <button
+            v-for="item in outline"
+            :key="item.id"
+            :class="cn(
+              'truncate text-left text-xs transition-colors hover:text-foreground',
+              item.level >= 3 ? 'pl-3 text-muted-foreground/80' : 'text-muted-foreground',
+            )"
+            :title="item.text"
+            @click="jumpTo(item.id)"
+          >
+            {{ item.text }}
+          </button>
+          <p v-if="!outline.length" class="text-xs text-muted-foreground">—</p>
+        </div>
+      </aside>
     </div>
   </div>
 </template>

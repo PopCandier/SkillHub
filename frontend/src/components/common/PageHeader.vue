@@ -2,7 +2,9 @@
 /** 页面头部：紧凑版（标题 18px / 说明 14px），详情页自动带返回按钮 */
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeftIcon } from '@lucide/vue'
+import {
+  ArrowLeftIcon,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 

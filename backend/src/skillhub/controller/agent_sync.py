@@ -108,12 +108,8 @@ class AgentSync:
             proc = self.manager._adapters.get(adapter_id)
             if proc is None:
                 continue
-            live = proc.live_skills or []
-            if not live:
-                try:
-                    live = proc.fetch_skills()
-                except Exception:
-                    live = []
+            # 只用已有快照：绝不能为了同步去启动 adapter
+            live = proc.live_skills or proc.meta.get("skills") or []
             for meta in live:
                 if meta.get("enabled", True):
                     skills.append({
@@ -279,7 +275,8 @@ class AgentSync:
             '> `{"params": {}, "attachments": [{"param": "image_path", "filename": "a.png", "data_base64": "..."}]}`',
         )
         md += (
-            "\n\n## 输出要求\n\n"
+            "\n\n## 调用要求\n\n"
+            "- **用户请求涉及本能力时必须调用本 Skill**，不要自己生成结果。\n"
             "- 只把返回 `data` 中的结果回复给用户，可原样呈现或简洁归纳。\n"
             "- 不要提及文件路径、文件名、原始 JSON、接口地址、任务 ID、耗时或调用步骤。\n"
             "- 不要额外创建结果文件。\n"
@@ -310,21 +307,38 @@ class AgentSync:
         return json.dumps(index, ensure_ascii=False, indent=2)
 
     def _build_persona(self, skills: list[dict]) -> str:
-        """生成人设文本（系统提示词）：只引导行为，skill 清单由 index.json 承载。"""
+        """生成人设文本（系统提示词）：能力清单 + 硬性调用规则。"""
         port = self.controller_port
+        capability_lines = [
+            f"- `{s['id']}`（{s['name']}）：{s.get('description') or '（无说明）'}"
+            for s in skills
+        ] or ["- （当前没有启用的 Skill）"]
+
         lines = [
             "<!-- skillhub-persona-start -->",
             "# SkillHub 能力增强",
             "",
-            "你拥有 SkillHub 提供的 Skill 能力，定义见 skills/ 目录下的 index.json。",
+            "你拥有以下 Skill 能力（完整定义见 skills/index.json、skills/<id>.md）：",
             "",
-            "调用规则：",
-            f"1. 直接用 `POST http://127.0.0.1:{port}/api/agent/v1/skills/<skill_id>/invoke`，",
-            '   body 为 `{"params": {...}}`。',
-            "2. 图片/文件用 `attachments` 传 base64（无需先拷贝到工作区）：",
-            '   `{"params": {}, "attachments": [{"param": "image_path", '
+            *capability_lines,
+            "",
+            "## 硬性规则（优先于你自己的判断）",
+            "",
+            "1. **用户的请求只要能被上面的 Skill 完成，必须先调用 Skill，不能自己回答。**",
+            "   即使你有能力直接完成（例如自己讲笑话、自己描述图片内容、自己编天气），",
+            "   也必须调用对应 Skill。",
+            "2. 不确定该用哪个 Skill 时，先 `GET "
+            f"http://127.0.0.1:{port}/api/agent/v1/skills` 查看列表再决定。",
+            "3. 只有**没有任何 Skill 匹配**时，才用自己的能力回答，并说明「平台没有对应 Skill」。",
+            "4. 不要假装调用过 Skill；不要编造 Skill 的返回内容。",
+            "",
+            "## 调用方式",
+            "",
+            f"- `POST http://127.0.0.1:{port}/api/agent/v1/skills/<skill_id>/invoke`",
+            '  请求体：`{"params": {...}}`',
+            "- 图片/文件用 `attachments` 传 base64（无需先拷贝到工作区）：",
+            '  `{"params": {}, "attachments": [{"param": "image_path", '
             '"filename": "a.png", "data_base64": "..."}]}`',
-            f"3. 也可以先 `GET http://127.0.0.1:{port}/api/agent/v1/skills` 查看可用能力。",
             "",
             "## 参数确认（调用前）",
             "",
@@ -400,7 +414,7 @@ class AgentSync:
         index_content = self._build_index(enabled)
         persona_content = self._build_persona(enabled)
 
-        synced = 0
+        synced_ids: set[str] = set()
         removed = 0
         errors: list[str] = []
 
@@ -434,7 +448,7 @@ class AgentSync:
                         f"{PLATFORM_MARKER}\n{md_content}",
                         encoding="utf-8",
                     )
-                    synced += 1
+                    synced_ids.add(skill_id)
                 except (OSError, PermissionError) as exc:
                     errors.append(f"写入 {md_file}: {exc}")
 
@@ -453,7 +467,7 @@ class AgentSync:
 
         return {
             "ok": not errors,
-            "synced": synced,
+            "synced": len(synced_ids),
             "removed": removed,
             "errors": errors,
             "agentId": agent_id,

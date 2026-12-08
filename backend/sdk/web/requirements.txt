@@ -1,0 +1,12 @@
+# skillhub_web.py 本身零依赖，不需要安装任何包。
+# 这里列的是「你的 Web 项目」所用框架，按需选一组安装。
+#
+#   pip install -r requirements.txt
+
+# ── 方案 A：Flask（对应 examples/flask_app.py）──
+flask>=3.0
+
+# ── 方案 B：FastAPI（对应 examples/fastapi_app.py）──
+# 用 FastAPI 时，把上面的 flask 注释掉，取消下面两行
+# fastapi>=0.110
+# uvicorn>=0.29

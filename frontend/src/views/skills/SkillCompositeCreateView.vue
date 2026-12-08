@@ -594,7 +594,6 @@ async function save() {
           <EyeIcon />
           预览 SKILL.md
         </Button>
-        <Button variant="ghost" size="sm" @click="router.push('/skills')">取消</Button>
         <Button size="sm" :disabled="submitting" @click="save">
           <RocketIcon />
           创建
@@ -1018,7 +1017,7 @@ async function save() {
           </DialogDescription>
         </DialogHeader>
         <div class="flex justify-end gap-2 pt-2">
-          <Button variant="outline" size="sm" @click="typeWarning = null">取消</Button>
+          <Button class="mr-auto" variant="outline" size="sm" @click="typeWarning = null"><ArrowLeftIcon /></Button>
           <Button size="sm" @click="applyPending">仍然连接</Button>
         </div>
       </DialogContent>

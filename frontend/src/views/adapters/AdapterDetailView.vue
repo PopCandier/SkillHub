@@ -12,6 +12,7 @@ import {
   PackagePlusIcon,
   PencilIcon,
   PlayIcon,
+  PlugZapIcon,
   RefreshCwIcon,
   ScrollTextIcon,
   SearchIcon,
@@ -19,6 +20,7 @@ import {
   SquareIcon,
   Trash2Icon,
   WorkflowIcon,
+  ArrowLeftIcon,
 } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -43,6 +45,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import AdapterDeleteDialog from '@/components/common/AdapterDeleteDialog.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import FormSection from '@/components/common/FormSection.vue'
+import FolderPicker from '@/components/common/FolderPicker.vue'
 import type { DataColumn } from '@/components/common/types'
 import { useCatalogStore } from '@/stores/catalog'
 import {
@@ -67,6 +70,50 @@ const environment = computed(() =>
   adapter.value ? catalog.environmentById(adapter.value.environmentId) : undefined,
 )
 const skills = computed(() => (adapter.value ? catalog.skillsOfAdapter(adapter.value.id) : []))
+
+/** Web 接入（本地 web / 外部 web）用户分类 */
+const isWeb = computed(() => {
+  const type = String(adapter.value?.runtimeType ?? runtime.value?.type ?? '')
+  return type === 'web_service' || type === 'external_api'
+})
+
+/** 直连 SDK：平台只连接，不生成 plugin 目录 */
+const isDirectWeb = computed(() => {
+  if (!isWeb.value) return false
+  const integration = String(adapter.value?.integration ?? '')
+  if (integration) return integration === 'direct'
+  // 兼容旧记录：有 baseUrl 视为直连
+  return Boolean(adapter.value?.baseUrl)
+})
+
+/** 需要 Environment 的接入方式（local_script / 直连 Web 不需要） */
+const needsEnvironment = computed(
+  () => !isWeb.value && adapter.value?.runtimeType !== 'local_script',
+)
+
+const integrationLabel = computed(() =>
+  isWeb.value ? (isDirectWeb.value ? '直连 SDK' : 'Adapter 代理') : '',
+)
+
+/** 从 Base URL 解析主机与端口（Web 接入没有进程端口） */
+function parseBaseUrl(url?: string): { host: string; port: string } {
+  try {
+    const parsed = new URL(String(url || ''))
+    return {
+      host: parsed.hostname,
+      port: parsed.port || (parsed.protocol === 'https:' ? '443' : '80'),
+    }
+  } catch {
+    return { host: '', port: '' }
+  }
+}
+
+const webEndpoint = computed(() => parseBaseUrl(adapter.value?.baseUrl))
+const displayAddress = computed(() =>
+  isWeb.value
+    ? `${webEndpoint.value.host || '—'}:${webEndpoint.value.port || '—'}`
+    : `127.0.0.1:${adapter.value?.port ?? '—'}`,
+)
 
 /* 启动配置：startupSkills 为空时默认全部勾选 */
 const startupSkills = computed<string[]>(() => {
@@ -111,13 +158,24 @@ interface FactRow {
 const overviewFacts = computed<FactRow[]>(() => {
   const a = adapter.value
   if (!a) return []
+  const webRows: FactRow[] = isWeb.value
+    ? [
+        { label: 'Base URL', value: a.baseUrl || '—', mono: true },
+        { label: '主机 / 端口', value: displayAddress.value, mono: true },
+        { label: 'Prefix', value: a.prefix || '/skillhub', mono: true },
+        { label: 'SDK 版本', value: a.sdkVersion || '—', mono: true },
+      ]
+    : []
   return [
     { label: 'Adapter ID', value: a.id, mono: true },
     { label: '接入方式', value: runtime.value ? RUNTIME_TYPE_LABEL[runtime.value.type] : '—' },
     { label: '版本', value: `v${a.version}` },
     { label: '状态', value: a.status, status: true },
-    { label: '项目路径', value: a.projectPath, mono: true },
-    { label: '监听端口', value: a.port ? `127.0.0.1:${a.port}` : '—', mono: true },
+    ...webRows,
+    ...(isDirectWeb.value
+      ? []
+      : [{ label: '项目路径', value: a.projectPath || '—', mono: true }]),
+    { label: '监听端口', value: displayAddress.value, mono: true },
     { label: '创建时间', value: formatDateTime(a.createdAt) },
     { label: '最近启动', value: formatDateTime(a.lastStartedAt) },
     { label: '最近健康检查', value: formatDateTime(a.lastHealthCheckAt) },
@@ -168,6 +226,15 @@ const configRows = computed<ConfigRow[]>(() => {
   if (!r) return []
   const c = r.config
   const rows: ConfigRow[] = []
+
+  if (isDirectWeb.value) {
+    rows.push({ label: 'Base URL', value: adapter.value?.baseUrl || '—', mono: true })
+    rows.push({ label: '主机 / 端口', value: displayAddress.value, mono: true })
+    rows.push({ label: 'Prefix', value: adapter.value?.prefix || '/skillhub', mono: true })
+    rows.push({ label: 'SDK 版本', value: adapter.value?.sdkVersion || '—', mono: true })
+    rows.push({ label: '接入方式', value: '直连 SDK（服务端嵌入，平台只连接）' })
+    return rows
+  }
 
   if (r.type === 'external_api') {
     rows.push({ label: '地址', value: c.baseUrl ?? '—', mono: true })
@@ -306,6 +373,16 @@ async function toggleRun() {
   else toast.error('启动失败', { description: catalog.lastError || '请检查 Environment 与 adapter.py' })
 }
 
+/* ───────────────────────── Web：检测连接 ───────────────────────── */
+
+async function checkConnection() {
+  const a = adapter.value
+  if (!a) return
+  const ok = await catalog.checkAdapterHealth(a.id)
+  if (ok) toast.success('连接正常', { description: `${a.name} 在线` })
+  else toast.error('连接失败', { description: catalog.lastError || '服务不可达' })
+}
+
 /* ───────────────────────── 刷新插件实现（手动） ───────────────────────── */
 
 const refreshing = ref(false)
@@ -327,12 +404,12 @@ async function refreshSkills() {
     const result = await refreshAdapter(a.id)
     await catalog.saveSkillsSnapshot(a.id, result.skills, result.syncedAt)
     const { title, description } = describeDiff(result.diff, result.skills.length)
-    toast.success(title, { description })
+    toast.success(`Adapter 已更新：${title}`, { description })
   } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err)
+    const network = /failed to fetch|networkerror|load failed|aborted|econnrefused|10061/i.test(raw)
     toast.error('刷新失败', {
-      description:
-        (err instanceof Error ? err.message : String(err)) +
-        '（确认已启动 Controller：python backend/main.py）',
+      description: network ? `${raw}（确认已启动 Controller：python backend/main.py）` : raw,
     })
   } finally {
     refreshing.value = false
@@ -384,7 +461,15 @@ async function bindEnvironment() {
 /* ───────────────────────── 操作：编辑 ───────────────────────── */
 
 const editOpen = ref(false)
-const editForm = ref({ name: '', description: '', projectPath: '' })
+const editForm = ref({
+  name: '',
+  description: '',
+  projectPath: '',
+  webHost: '',
+  webPort: '',
+  prefix: '',
+  apiKey: '',
+})
 const editErrors = ref<Record<string, string>>({})
 
 function openEdit() {
@@ -394,27 +479,47 @@ function openEdit() {
     name: a.name,
     description: a.description,
     projectPath: a.projectPath,
+    webHost: webEndpoint.value.host || '127.0.0.1',
+    webPort: webEndpoint.value.port || '9000',
+    prefix: a.prefix || '/skillhub',
+    apiKey: a.apiKey || '',
   }
   editErrors.value = {}
   editOpen.value = true
 }
 
-function saveEdit() {
+async function saveEdit() {
   const a = adapter.value
   if (!a) return
   const errors: Record<string, string> = {}
   if (!editForm.value.name.trim()) errors.name = '请填写 Adapter 名称'
-  if (!editForm.value.projectPath.trim()) errors.projectPath = '请填写项目路径'
+  if (!isWeb.value && !editForm.value.projectPath.trim()) errors.projectPath = '请选择项目目录'
+  if (isWeb.value) {
+    if (!editForm.value.webHost.trim()) errors.webHost = '请填写主机'
+    if (!/^\d+$/.test(editForm.value.webPort.trim())) errors.webPort = '端口需为数字'
+  }
   editErrors.value = errors
   if (Object.keys(errors).length) {
     toast.error('请检查表单填写', { description: Object.values(errors)[0] })
     return
   }
-  catalog.updateAdapter(a.id, {
+
+  const patch: Record<string, unknown> = {
     name: editForm.value.name.trim(),
     description: editForm.value.description.trim(),
     projectPath: editForm.value.projectPath.trim(),
-  })
+  }
+  if (isWeb.value) {
+    const port = editForm.value.webPort.trim()
+    patch.baseUrl = `http://${editForm.value.webHost.trim()}:${port}`
+    patch.prefix = editForm.value.prefix.trim() || '/skillhub'
+    patch.apiKey = editForm.value.apiKey.trim()
+  }
+  const ok = await catalog.updateAdapter(a.id, patch)
+  if (!ok) {
+    toast.error('更新失败', { description: catalog.lastError || '写入配置失败' })
+    return
+  }
   editOpen.value = false
   toast.success('Adapter 已更新', { description: editForm.value.name.trim() })
 }
@@ -464,30 +569,42 @@ async function ensureScaffold() {
     />
 
     <template v-else>
-      <PageHeader :title="adapter.name" :description="adapter.description">
+      <PageHeader :title="adapter.name" :description="adapter.description" :back="true">
         <template #meta>
           <Badge v-if="runtime" variant="secondary">{{ RUNTIME_TYPE_LABEL[runtime.type] }}</Badge>
+          <Badge v-if="isWeb" variant="outline">{{ integrationLabel }}</Badge>
           <StatusBadge :meta="statusMeta" :pulse="pulsing" />
           <span class="font-mono text-xs text-muted-foreground">
-            127.0.0.1:{{ adapter.port ?? '—' }}
+            {{ displayAddress }}
           </span>
           <Badge variant="outline">v{{ adapter.version }}</Badge>
         </template>
 
         <template #actions>
-          <Button variant="outline" size="sm" @click="openPluginDir">
+          <Button v-if="!isDirectWeb" variant="outline" size="sm" @click="openPluginDir">
             <FolderOpenIcon />
             打开目录
           </Button>
           <Button variant="outline" size="sm" :disabled="refreshing" @click="refreshSkills">
             <RefreshCwIcon :class="refreshing && 'animate-spin'" />
-            {{ refreshing ? '刷新中…' : '刷新' }}
+            {{ refreshing ? '更新中…' : '更新 Adapter' }}
           </Button>
           <Button variant="outline" size="sm" @click="openEdit">
             <PencilIcon />
             编辑
           </Button>
           <Button
+            v-if="isDirectWeb"
+            variant="outline"
+            size="sm"
+            :disabled="refreshing"
+            @click="checkConnection"
+          >
+            <PlugZapIcon />
+            检测连接
+          </Button>
+          <Button
+            v-else
             :variant="adapter.status === 'ready' ? 'outline' : 'default'"
             size="sm"
             :disabled="transitioning"
@@ -516,7 +633,7 @@ async function ensureScaffold() {
 
         <!-- 概览 -->
         <TabsContent value="overview" class="mt-3">
-          <Card v-if="adapter.bound === false" class="mb-4 border-dashed border-primary/40">
+          <Card v-if="adapter.bound === false && needsEnvironment" class="mb-4 border-dashed border-primary/40">
             <CardHeader class="pb-2">
               <CardTitle>待绑定运行环境</CardTitle>
               <CardDescription>
@@ -571,6 +688,7 @@ async function ensureScaffold() {
               />
 
               <ResourceCard
+                v-if="needsEnvironment"
                 :title="environment?.name ?? '未绑定 Environment'"
                 :description="environmentCardDescription"
                 :icon="BoxesIcon"
@@ -661,7 +779,9 @@ async function ensureScaffold() {
             <CardHeader>
               <CardTitle>{{ configTitle }}</CardTitle>
               <CardDescription>
-                运行配置由所属 Runtime 定义，此处为只读展示。
+                {{ isDirectWeb
+                  ? '直连模式：平台只连接你的服务，不托管进程。'
+                  : '运行配置由所属 Runtime 定义，此处为只读展示。' }}
               </CardDescription>
             </CardHeader>
             <CardContent class="flex flex-col gap-3">
@@ -714,7 +834,7 @@ async function ensureScaffold() {
                     <KeyRoundIcon class="size-3.5" />
                     运行配置在创建 Adapter 时确定，如需调整请编辑 config/adapters 下的配置文件
                   </p>
-                  <div class="flex items-center gap-2">
+                  <div v-if="!isDirectWeb" class="flex items-center gap-2">
                     <Button variant="ghost" size="sm" @click="ensureScaffold">
                       <PackagePlusIcon />
                       初始化插件目录
@@ -822,22 +942,60 @@ async function ensureScaffold() {
               <Textarea id="edit-description" v-model="editForm.description" :rows="3" />
             </div>
 
-            <div class="grid gap-1.5">
-              <Label for="edit-project-path">项目路径</Label>
-              <Input
+            <div v-if="!isWeb" class="grid gap-1.5">
+              <Label for="edit-project-path">项目目录</Label>
+              <FolderPicker
                 id="edit-project-path"
                 v-model="editForm.projectPath"
-                class="font-mono text-xs"
-                :aria-invalid="!!editErrors.projectPath"
+                placeholder="选择 Adapter 所在文件夹"
               />
               <p v-if="editErrors.projectPath" class="text-xs text-destructive">
                 {{ editErrors.projectPath }}
               </p>
             </div>
+
+            <template v-else>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div class="grid gap-1.5">
+                  <Label for="edit-web-host">主机</Label>
+                  <Input
+                    id="edit-web-host"
+                    v-model="editForm.webHost"
+                    class="font-mono text-xs"
+                    placeholder="127.0.0.1"
+                    :aria-invalid="!!editErrors.webHost"
+                  />
+                  <p v-if="editErrors.webHost" class="text-xs text-destructive">
+                    {{ editErrors.webHost }}
+                  </p>
+                </div>
+                <div class="grid gap-1.5">
+                  <Label for="edit-web-port">端口</Label>
+                  <Input
+                    id="edit-web-port"
+                    v-model="editForm.webPort"
+                    class="font-mono text-xs"
+                    placeholder="9000"
+                    :aria-invalid="!!editErrors.webPort"
+                  />
+                  <p v-if="editErrors.webPort" class="text-xs text-destructive">
+                    {{ editErrors.webPort }}
+                  </p>
+                </div>
+              </div>
+              <div class="grid gap-1.5">
+                <Label for="edit-web-prefix">Prefix</Label>
+                <Input id="edit-web-prefix" v-model="editForm.prefix" class="font-mono text-xs" />
+              </div>
+              <div class="grid gap-1.5">
+                <Label for="edit-web-key">API Key</Label>
+                <Input id="edit-web-key" v-model="editForm.apiKey" class="font-mono text-xs" />
+              </div>
+            </template>
           </div>
 
           <DialogFooter>
-            <Button variant="outline" size="sm" @click="editOpen = false">取消</Button>
+            <Button class="mr-auto" variant="outline" size="sm" @click="editOpen = false"><ArrowLeftIcon /></Button>
             <Button size="sm" @click="saveEdit">保存</Button>
           </DialogFooter>
         </DialogContent>

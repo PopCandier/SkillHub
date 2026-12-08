@@ -141,7 +141,45 @@ class App:
             )
             return 200, {"ok": True, "agentId": agent_id}
 
+        # Web 接入 SDK 下载
+        if method == "GET" and path in ("/api/backend/sdk/web", "/api/backend/sdk/web.zip"):
+            return self._sdk_web_zip()
+
+        if method == "GET" and path == "/api/backend/sdk/web/file":
+            return self._sdk_web_file()
+
         return 404, {"ok": False, "error": f"unknown route: {method} {path}"}
+
+    def _sdk_web_dir(self) -> Path:
+        return self.manager.src_dir.parent / "sdk" / "web"
+
+    def _sdk_web_file(self) -> tuple[int, Any]:
+        """返回单文件 SDK（方便前端直接展示 / 复制）。"""
+        path = self._sdk_web_dir() / "skillhub_web.py"
+        if not path.is_file():
+            return 404, {"ok": False, "error": "SDK 文件缺失：backend/sdk/web/skillhub_web.py"}
+        return 200, {"ok": True, "filename": "skillhub_web.py",
+                     "content": path.read_text("utf-8")}
+
+    def _sdk_web_zip(self) -> tuple[int, Any]:
+        """把整个 SDK 目录打成 zip 下载（含 README 与示例）。"""
+        import io
+        import zipfile
+
+        root = self._sdk_web_dir()
+        if not root.is_dir():
+            return 404, {"ok": False, "error": "SDK 目录缺失：backend/sdk/web"}
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path in sorted(root.rglob("*")):
+                if not path.is_file():
+                    continue
+                if "__pycache__" in path.parts:
+                    continue
+                arcname = f"skillhub-web-sdk/{path.relative_to(root).as_posix()}"
+                zf.write(path, arcname)
+        return 200, _File(buf.getvalue(), "skillhub-web-sdk.zip", "application/zip")
 
     def _agent_skill_meta(self, skill_id: str) -> tuple[int, Any]:
         skill = next(
@@ -317,6 +355,17 @@ class App:
                 "markdown": markdown,
             }
 
+        if method == "GET" and action == "health":
+            proc = self.manager.get(adapter_id)
+            result = proc.health()
+            return 200, {
+                "ok": bool(result.get("ok")),
+                "adapterId": adapter_id,
+                "online": bool(result.get("ok")),
+                "health": result,
+                "adapter": proc.snapshot(),
+            }
+
         if method == "POST" and action == "start":
             return 200, {"ok": True, "adapter": self.manager.start(adapter_id)}
 
@@ -387,6 +436,15 @@ class _HTML(str):
     """标记返回 HTML 而不是 JSON。"""
 
 
+class _File:
+    """标记返回二进制文件（下载）。"""
+
+    def __init__(self, data: bytes, filename: str, ctype: str = "application/octet-stream") -> None:
+        self.data = data
+        self.filename = filename
+        self.ctype = ctype
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "SkillHubController/0.1"
     protocol_version = "HTTP/1.1"
@@ -425,12 +483,19 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(status, payload)
 
     def _send(self, status: int, payload: Any) -> None:
+        extra_headers: list[tuple[str, str]] = []
         if payload is None:
             body = b""
             ctype = "text/plain; charset=utf-8"
         elif isinstance(payload, _HTML):
             body = str(payload).encode("utf-8")
             ctype = "text/html; charset=utf-8"
+        elif isinstance(payload, _File):
+            body = payload.data
+            ctype = payload.ctype
+            extra_headers.append(
+                ("Content-Disposition", f'attachment; filename="{payload.filename}"')
+            )
         else:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             ctype = "application/json; charset=utf-8"
@@ -440,7 +505,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header(
+            "Access-Control-Allow-Headers", "Content-Type, X-SkillHub-Key"
+        )
+        self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
+        for key, value in extra_headers:
+            self.send_header(key, value)
         self.end_headers()
         if body:
             self.wfile.write(body)

@@ -1,0 +1,303 @@
+2026-12-07T16:51:10+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-07T16:51:10+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 56441, "pid": 16212}
+2026-12-07T16:51:10+08:00 [ERR] 2026-12-07 16:51:10,263 INFO skillhub.adapter: 监听 http://127.0.0.1:56441（adapter=ocr）
+2026-12-07T16:51:10+08:00 [ERR] 2026-12-07 16:51:10,263 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-07T16:51:11+08:00 [ERR] 2026-12-07 16:51:11,173 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-07T16:51:11+08:00 [SYS] 已就绪：port=56441
+2026-12-07T16:51:11+08:00 [ERR] [INFO] 2026-12-07 16:51:11,254 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T16:51:11+08:00 [ERR] [INFO] 2026-12-07 16:51:11,324 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-07T16:51:11+08:00 [ERR] [INFO] 2026-12-07 16:51:11,325 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-07T16:51:12+08:00 [ERR] [INFO] 2026-12-07 16:51:12,270 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T16:51:12+08:00 [ERR] [INFO] 2026-12-07 16:51:12,273 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-07T16:51:12+08:00 [ERR] [INFO] 2026-12-07 16:51:12,274 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-07T16:51:12+08:00 [ERR] [INFO] 2026-12-07 16:51:12,347 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T16:51:12+08:00 [ERR] [INFO] 2026-12-07 16:51:12,370 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-07T16:51:12+08:00 [ERR] [INFO] 2026-12-07 16:51:12,370 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-07T16:51:12+08:00 [ERR] 2026-12-07 16:51:12,820 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796633471206_0e4c26 duration_ms=1613
+2026-12-07T17:25:16+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-07T17:25:16+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 52255, "pid": 19204}
+2026-12-07T17:25:16+08:00 [ERR] 2026-12-07 17:25:16,608 INFO skillhub.adapter: 监听 http://127.0.0.1:52255（adapter=ocr）
+2026-12-07T17:25:16+08:00 [ERR] 2026-12-07 17:25:16,608 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-07T17:25:18+08:00 [ERR] 2026-12-07 17:25:18,513 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-07T17:25:18+08:00 [SYS] 已就绪：port=52255
+2026-12-07T17:25:18+08:00 [ERR] [INFO] 2026-12-07 17:25:18,630 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T17:25:18+08:00 [ERR] [INFO] 2026-12-07 17:25:18,852 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-07T17:25:18+08:00 [ERR] [INFO] 2026-12-07 17:25:18,853 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-07T17:25:19+08:00 [ERR] [INFO] 2026-12-07 17:25:19,680 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T17:25:19+08:00 [ERR] [INFO] 2026-12-07 17:25:19,706 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-07T17:25:19+08:00 [ERR] [INFO] 2026-12-07 17:25:19,706 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-07T17:25:19+08:00 [ERR] [INFO] 2026-12-07 17:25:19,771 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T17:25:19+08:00 [ERR] [INFO] 2026-12-07 17:25:19,812 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-07T17:25:19+08:00 [ERR] [INFO] 2026-12-07 17:25:19,812 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-07T17:25:20+08:00 [ERR] 2026-12-07 17:25:20,244 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796635518561_2633c8 duration_ms=1682
+2026-12-07T17:27:34+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-07T17:27:34+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 53183, "pid": 15584}
+2026-12-07T17:27:34+08:00 [ERR] 2026-12-07 17:27:34,569 INFO skillhub.adapter: 监听 http://127.0.0.1:53183（adapter=ocr）
+2026-12-07T17:27:34+08:00 [ERR] 2026-12-07 17:27:34,569 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-07T17:27:35+08:00 [ERR] 2026-12-07 17:27:35,469 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-07T17:27:35+08:00 [SYS] 已就绪：port=53183
+2026-12-07T17:27:35+08:00 [ERR] [INFO] 2026-12-07 17:27:35,718 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T17:27:35+08:00 [ERR] [INFO] 2026-12-07 17:27:35,786 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-07T17:27:35+08:00 [ERR] [INFO] 2026-12-07 17:27:35,786 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-07T17:27:36+08:00 [ERR] [INFO] 2026-12-07 17:27:36,599 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T17:27:36+08:00 [ERR] [INFO] 2026-12-07 17:27:36,602 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-07T17:27:36+08:00 [ERR] [INFO] 2026-12-07 17:27:36,602 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-07T17:27:36+08:00 [ERR] [INFO] 2026-12-07 17:27:36,672 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-07T17:27:36+08:00 [ERR] [INFO] 2026-12-07 17:27:36,694 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-07T17:27:36+08:00 [ERR] [INFO] 2026-12-07 17:27:36,694 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-07T17:27:37+08:00 [ERR] 2026-12-07 17:27:37,112 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796635655686_668015 duration_ms=1425
+2026-12-08T10:58:42+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T10:58:42+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 65397, "pid": 9828}
+2026-12-08T10:58:42+08:00 [ERR] 2026-12-08 10:58:42,967 INFO skillhub.adapter: 监听 http://127.0.0.1:65397（adapter=ocr）
+2026-12-08T10:58:42+08:00 [ERR] 2026-12-08 10:58:42,967 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T10:58:43+08:00 [ERR] 2026-12-08 10:58:43,909 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T10:58:44+08:00 [SYS] 已就绪：port=65397
+2026-12-08T10:58:44+08:00 [ERR] [INFO] 2026-12-08 10:58:44,188 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T10:58:44+08:00 [ERR] [INFO] 2026-12-08 10:58:44,263 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T10:58:44+08:00 [ERR] [INFO] 2026-12-08 10:58:44,264 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T10:58:45+08:00 [ERR] [INFO] 2026-12-08 10:58:45,028 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T10:58:45+08:00 [ERR] [INFO] 2026-12-08 10:58:45,030 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T10:58:45+08:00 [ERR] [INFO] 2026-12-08 10:58:45,030 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T10:58:45+08:00 [ERR] [INFO] 2026-12-08 10:58:45,096 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T10:58:45+08:00 [ERR] [INFO] 2026-12-08 10:58:45,117 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T10:58:45+08:00 [ERR] [INFO] 2026-12-08 10:58:45,118 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T10:58:45+08:00 [ERR] 2026-12-08 10:58:45,537 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796698724150_6b51c1 duration_ms=1385
+2026-12-08T11:23:42+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T11:23:42+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 50207, "pid": 3584}
+2026-12-08T11:23:42+08:00 [ERR] 2026-12-08 11:23:42,375 INFO skillhub.adapter: 监听 http://127.0.0.1:50207（adapter=ocr）
+2026-12-08T11:23:42+08:00 [ERR] 2026-12-08 11:23:42,375 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T11:23:43+08:00 [ERR] 2026-12-08 11:23:43,292 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T11:23:43+08:00 [SYS] 已就绪：port=50207
+2026-12-08T11:23:43+08:00 [ERR] [INFO] 2026-12-08 11:23:43,552 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:23:43+08:00 [ERR] [INFO] 2026-12-08 11:23:43,624 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:23:43+08:00 [ERR] [INFO] 2026-12-08 11:23:43,624 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:23:44+08:00 [ERR] [INFO] 2026-12-08 11:23:44,554 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:23:44+08:00 [ERR] [INFO] 2026-12-08 11:23:44,556 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:23:44+08:00 [ERR] [INFO] 2026-12-08 11:23:44,556 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:23:44+08:00 [ERR] [INFO] 2026-12-08 11:23:44,625 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:23:44+08:00 [ERR] [INFO] 2026-12-08 11:23:44,648 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:23:44+08:00 [ERR] [INFO] 2026-12-08 11:23:44,648 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:23:45+08:00 [ERR] 2026-12-08 11:23:45,205 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796700223518_aacbda duration_ms=1686
+2026-12-08T11:23:50+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T11:23:50+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 50281, "pid": 35688}
+2026-12-08T11:23:50+08:00 [ERR] 2026-12-08 11:23:50,710 INFO skillhub.adapter: 监听 http://127.0.0.1:50281（adapter=ocr）
+2026-12-08T11:23:50+08:00 [ERR] 2026-12-08 11:23:50,710 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T11:23:51+08:00 [ERR] 2026-12-08 11:23:51,628 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T11:23:51+08:00 [SYS] 已就绪：port=50281
+2026-12-08T11:23:51+08:00 [ERR] [INFO] 2026-12-08 11:23:51,860 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:23:51+08:00 [ERR] [INFO] 2026-12-08 11:23:51,928 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:23:51+08:00 [ERR] [INFO] 2026-12-08 11:23:51,928 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:23:52+08:00 [ERR] [INFO] 2026-12-08 11:23:52,697 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:23:52+08:00 [ERR] [INFO] 2026-12-08 11:23:52,700 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:23:52+08:00 [ERR] [INFO] 2026-12-08 11:23:52,700 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:23:52+08:00 [ERR] [INFO] 2026-12-08 11:23:52,768 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:23:52+08:00 [ERR] [INFO] 2026-12-08 11:23:52,788 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:23:52+08:00 [ERR] [INFO] 2026-12-08 11:23:52,788 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:23:53+08:00 [ERR] 2026-12-08 11:23:53,221 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796700231826_922070 duration_ms=1394
+2026-12-08T11:24:07+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T11:24:08+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 50450, "pid": 9316}
+2026-12-08T11:24:08+08:00 [ERR] 2026-12-08 11:24:08,169 INFO skillhub.adapter: 监听 http://127.0.0.1:50450（adapter=ocr）
+2026-12-08T11:24:08+08:00 [ERR] 2026-12-08 11:24:08,169 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T11:24:09+08:00 [ERR] 2026-12-08 11:24:09,050 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T11:24:09+08:00 [SYS] 已就绪：port=50450
+2026-12-08T11:24:09+08:00 [ERR] [INFO] 2026-12-08 11:24:09,118 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:24:09+08:00 [ERR] [INFO] 2026-12-08 11:24:09,184 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:24:09+08:00 [ERR] [INFO] 2026-12-08 11:24:09,184 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:24:10+08:00 [ERR] [INFO] 2026-12-08 11:24:10,039 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:24:10+08:00 [ERR] [INFO] 2026-12-08 11:24:10,040 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:24:10+08:00 [ERR] [INFO] 2026-12-08 11:24:10,041 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:24:10+08:00 [ERR] [INFO] 2026-12-08 11:24:10,109 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:24:10+08:00 [ERR] [INFO] 2026-12-08 11:24:10,131 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:24:10+08:00 [ERR] [INFO] 2026-12-08 11:24:10,131 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:24:10+08:00 [ERR] 2026-12-08 11:24:10,583 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796700249086_908a51 duration_ms=1496
+2026-12-08T11:24:25+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T11:24:25+08:00 [ERR] 2026-12-08 11:24:25,804 INFO skillhub.adapter: 监听 http://127.0.0.1:50621（adapter=ocr）
+2026-12-08T11:24:25+08:00 [ERR] 2026-12-08 11:24:25,804 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T11:24:26+08:00 [ERR] 2026-12-08 11:24:26,728 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T11:24:26+08:00 [SYS] 已就绪：port=50621
+2026-12-08T11:24:26+08:00 [ERR] [INFO] 2026-12-08 11:24:26,984 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:24:27+08:00 [ERR] [INFO] 2026-12-08 11:24:27,054 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:24:27+08:00 [ERR] [INFO] 2026-12-08 11:24:27,054 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:24:27+08:00 [ERR] [INFO] 2026-12-08 11:24:27,905 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:24:27+08:00 [ERR] [INFO] 2026-12-08 11:24:27,907 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:24:27+08:00 [ERR] [INFO] 2026-12-08 11:24:27,907 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:24:27+08:00 [ERR] [INFO] 2026-12-08 11:24:27,977 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:24:28+08:00 [ERR] [INFO] 2026-12-08 11:24:28,002 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:24:28+08:00 [ERR] [INFO] 2026-12-08 11:24:28,003 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:24:28+08:00 [ERR] 2026-12-08 11:24:28,485 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796700266952_795dc3 duration_ms=1533
+2026-12-08T11:26:35+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T11:26:35+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 51381, "pid": 39704}
+2026-12-08T11:26:35+08:00 [ERR] 2026-12-08 11:26:35,382 INFO skillhub.adapter: 监听 http://127.0.0.1:51381（adapter=ocr）
+2026-12-08T11:26:35+08:00 [ERR] 2026-12-08 11:26:35,383 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T11:26:36+08:00 [ERR] 2026-12-08 11:26:36,269 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T11:26:36+08:00 [SYS] 已就绪：port=51381
+2026-12-08T11:26:36+08:00 [ERR] [INFO] 2026-12-08 11:26:36,359 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:26:36+08:00 [ERR] [INFO] 2026-12-08 11:26:36,429 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:26:36+08:00 [ERR] [INFO] 2026-12-08 11:26:36,429 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:26:37+08:00 [ERR] [INFO] 2026-12-08 11:26:37,196 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:26:37+08:00 [ERR] [INFO] 2026-12-08 11:26:37,199 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:26:37+08:00 [ERR] [INFO] 2026-12-08 11:26:37,199 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:26:37+08:00 [ERR] [INFO] 2026-12-08 11:26:37,270 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:26:37+08:00 [ERR] [INFO] 2026-12-08 11:26:37,293 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:26:37+08:00 [ERR] [INFO] 2026-12-08 11:26:37,293 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:26:37+08:00 [ERR] 2026-12-08 11:26:37,735 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796700396326_e66572 duration_ms=1408
+2026-12-08T11:28:19+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T11:28:20+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 52035, "pid": 26604}
+2026-12-08T11:28:20+08:00 [ERR] 2026-12-08 11:28:20,206 INFO skillhub.adapter: 监听 http://127.0.0.1:52035（adapter=ocr）
+2026-12-08T11:28:20+08:00 [ERR] 2026-12-08 11:28:20,206 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T11:28:21+08:00 [ERR] 2026-12-08 11:28:21,104 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T11:28:21+08:00 [SYS] 已就绪：port=52035
+2026-12-08T11:28:21+08:00 [ERR] [INFO] 2026-12-08 11:28:21,347 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:28:21+08:00 [ERR] [INFO] 2026-12-08 11:28:21,413 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:28:21+08:00 [ERR] [INFO] 2026-12-08 11:28:21,413 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T11:28:22+08:00 [ERR] [INFO] 2026-12-08 11:28:22,225 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:28:22+08:00 [ERR] [INFO] 2026-12-08 11:28:22,227 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:28:22+08:00 [ERR] [INFO] 2026-12-08 11:28:22,227 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T11:28:22+08:00 [ERR] [INFO] 2026-12-08 11:28:22,296 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T11:28:22+08:00 [ERR] [INFO] 2026-12-08 11:28:22,317 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:28:22+08:00 [ERR] [INFO] 2026-12-08 11:28:22,318 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T11:28:22+08:00 [ERR] 2026-12-08 11:28:22,751 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796700501316_30d70e duration_ms=1435
+2026-12-08T15:36:35+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T15:36:36+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 53877, "pid": 21524}
+2026-12-08T15:36:36+08:00 [ERR] 2026-12-08 15:36:36,169 INFO skillhub.adapter: 监听 http://127.0.0.1:53877（adapter=ocr）
+2026-12-08T15:36:36+08:00 [ERR] 2026-12-08 15:36:36,169 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T15:36:37+08:00 [ERR] 2026-12-08 15:36:37,052 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T15:36:37+08:00 [SYS] 已就绪：port=53877
+2026-12-08T15:36:37+08:00 [ERR] [INFO] 2026-12-08 15:36:37,136 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:36:37+08:00 [ERR] [INFO] 2026-12-08 15:36:37,206 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T15:36:37+08:00 [ERR] [INFO] 2026-12-08 15:36:37,206 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T15:36:38+08:00 [ERR] [INFO] 2026-12-08 15:36:38,045 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:36:38+08:00 [ERR] [INFO] 2026-12-08 15:36:38,047 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T15:36:38+08:00 [ERR] [INFO] 2026-12-08 15:36:38,047 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T15:36:38+08:00 [ERR] [INFO] 2026-12-08 15:36:38,114 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:36:38+08:00 [ERR] [INFO] 2026-12-08 15:36:38,137 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T15:36:38+08:00 [ERR] [INFO] 2026-12-08 15:36:38,137 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T15:36:38+08:00 [ERR] 2026-12-08 15:36:38,556 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796715397104_165d26 duration_ms=1452
+2026-12-08T15:43:35+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T15:43:35+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 56392, "pid": 37276}
+2026-12-08T15:43:35+08:00 [ERR] 2026-12-08 15:43:35,670 INFO skillhub.adapter: 监听 http://127.0.0.1:56392（adapter=ocr）
+2026-12-08T15:43:35+08:00 [ERR] 2026-12-08 15:43:35,670 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T15:43:36+08:00 [ERR] 2026-12-08 15:43:36,645 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T15:43:36+08:00 [SYS] 已就绪：port=56392
+2026-12-08T15:43:36+08:00 [ERR] [INFO] 2026-12-08 15:43:36,915 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:43:36+08:00 [ERR] [INFO] 2026-12-08 15:43:36,994 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T15:43:36+08:00 [ERR] [INFO] 2026-12-08 15:43:36,994 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T15:43:37+08:00 [ERR] [INFO] 2026-12-08 15:43:37,934 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:43:37+08:00 [ERR] [INFO] 2026-12-08 15:43:37,936 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T15:43:37+08:00 [ERR] [INFO] 2026-12-08 15:43:37,936 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T15:43:37+08:00 [ERR] [INFO] 2026-12-08 15:43:37,999 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:43:38+08:00 [ERR] [INFO] 2026-12-08 15:43:38,019 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T15:43:38+08:00 [ERR] [INFO] 2026-12-08 15:43:38,019 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T15:43:38+08:00 [ERR] 2026-12-08 15:43:38,446 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796715816860_6b4f93 duration_ms=1587
+2026-12-08T15:55:08+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T15:55:08+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 60424, "pid": 31940}
+2026-12-08T15:55:08+08:00 [ERR] 2026-12-08 15:55:08,583 INFO skillhub.adapter: 监听 http://127.0.0.1:60424（adapter=ocr）
+2026-12-08T15:55:08+08:00 [ERR] 2026-12-08 15:55:08,583 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T15:55:09+08:00 [ERR] 2026-12-08 15:55:09,731 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T15:55:09+08:00 [SYS] 已就绪：port=60424
+2026-12-08T15:55:09+08:00 [ERR] [INFO] 2026-12-08 15:55:09,884 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:55:10+08:00 [ERR] [INFO] 2026-12-08 15:55:10,006 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T15:55:10+08:00 [ERR] [INFO] 2026-12-08 15:55:10,006 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T15:55:11+08:00 [ERR] [INFO] 2026-12-08 15:55:11,006 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:55:11+08:00 [ERR] [INFO] 2026-12-08 15:55:11,010 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T15:55:11+08:00 [ERR] [INFO] 2026-12-08 15:55:11,011 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T15:55:11+08:00 [ERR] [INFO] 2026-12-08 15:55:11,087 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T15:55:11+08:00 [ERR] [INFO] 2026-12-08 15:55:11,109 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T15:55:11+08:00 [ERR] [INFO] 2026-12-08 15:55:11,109 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T15:55:11+08:00 [ERR] 2026-12-08 15:55:11,621 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796716509842_ac73dd duration_ms=1779
+2026-12-08T16:08:08+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T16:08:08+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 64777, "pid": 38848}
+2026-12-08T16:08:08+08:00 [ERR] 2026-12-08 16:08:08,627 INFO skillhub.adapter: 监听 http://127.0.0.1:64777（adapter=ocr）
+2026-12-08T16:08:08+08:00 [ERR] 2026-12-08 16:08:08,627 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T16:08:09+08:00 [ERR] 2026-12-08 16:08:09,550 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T16:08:09+08:00 [SYS] 已就绪：port=64777
+2026-12-08T16:08:09+08:00 [ERR] [INFO] 2026-12-08 16:08:09,808 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T16:08:09+08:00 [ERR] [INFO] 2026-12-08 16:08:09,878 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T16:08:09+08:00 [ERR] [INFO] 2026-12-08 16:08:09,878 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T16:08:10+08:00 [ERR] [INFO] 2026-12-08 16:08:10,714 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T16:08:10+08:00 [ERR] [INFO] 2026-12-08 16:08:10,717 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T16:08:10+08:00 [ERR] [INFO] 2026-12-08 16:08:10,717 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T16:08:10+08:00 [ERR] [INFO] 2026-12-08 16:08:10,850 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T16:08:10+08:00 [ERR] [INFO] 2026-12-08 16:08:10,872 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T16:08:10+08:00 [ERR] [INFO] 2026-12-08 16:08:10,872 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T16:08:11+08:00 [ERR] 2026-12-08 16:08:11,336 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796717289775_c7571f duration_ms=1560
+2026-12-08T16:10:36+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T16:10:36+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 49229, "pid": 29052}
+2026-12-08T16:10:36+08:00 [ERR] 2026-12-08 16:10:36,912 INFO skillhub.adapter: 监听 http://127.0.0.1:49229（adapter=ocr）
+2026-12-08T16:10:36+08:00 [ERR] 2026-12-08 16:10:36,913 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T16:10:37+08:00 [ERR] 2026-12-08 16:10:37,897 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T16:10:38+08:00 [SYS] 已就绪：port=49229
+2026-12-08T16:10:38+08:00 [ERR] [INFO] 2026-12-08 16:10:38,130 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T16:10:38+08:00 [ERR] [INFO] 2026-12-08 16:10:38,200 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T16:10:38+08:00 [ERR] [INFO] 2026-12-08 16:10:38,200 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T16:10:39+08:00 [ERR] [INFO] 2026-12-08 16:10:39,232 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T16:10:39+08:00 [ERR] [INFO] 2026-12-08 16:10:39,235 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T16:10:39+08:00 [ERR] [INFO] 2026-12-08 16:10:39,235 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T16:10:39+08:00 [ERR] [INFO] 2026-12-08 16:10:39,311 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T16:10:39+08:00 [ERR] [INFO] 2026-12-08 16:10:39,335 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T16:10:39+08:00 [ERR] [INFO] 2026-12-08 16:10:39,335 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T16:10:39+08:00 [ERR] 2026-12-08 16:10:39,777 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796717438095_a7ad1a duration_ms=1682
+2026-12-08T17:11:45+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T17:11:45+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 53730, "pid": 40232}
+2026-12-08T17:11:45+08:00 [ERR] 2026-12-08 17:11:45,344 INFO skillhub.adapter: 监听 http://127.0.0.1:53730（adapter=ocr）
+2026-12-08T17:11:45+08:00 [ERR] 2026-12-08 17:11:45,344 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T17:11:46+08:00 [ERR] 2026-12-08 17:11:46,260 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T17:11:46+08:00 [SYS] 已就绪：port=53730
+2026-12-08T17:11:46+08:00 [ERR] [INFO] 2026-12-08 17:11:46,346 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:11:46+08:00 [ERR] [INFO] 2026-12-08 17:11:46,416 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:11:46+08:00 [ERR] [INFO] 2026-12-08 17:11:46,416 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:11:47+08:00 [ERR] [INFO] 2026-12-08 17:11:47,323 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:11:47+08:00 [ERR] [INFO] 2026-12-08 17:11:47,325 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:11:47+08:00 [ERR] [INFO] 2026-12-08 17:11:47,325 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:11:47+08:00 [ERR] [INFO] 2026-12-08 17:11:47,404 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:11:47+08:00 [ERR] [INFO] 2026-12-08 17:11:47,426 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:11:47+08:00 [ERR] [INFO] 2026-12-08 17:11:47,426 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:11:47+08:00 [ERR] 2026-12-08 17:11:47,863 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796721106312_79e4c0 duration_ms=1550
+2026-12-08T17:14:21+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T17:14:21+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 54642, "pid": 32288}
+2026-12-08T17:14:21+08:00 [ERR] 2026-12-08 17:14:21,668 INFO skillhub.adapter: 监听 http://127.0.0.1:54642（adapter=ocr）
+2026-12-08T17:14:21+08:00 [ERR] 2026-12-08 17:14:21,668 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T17:14:22+08:00 [ERR] 2026-12-08 17:14:22,522 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T17:14:22+08:00 [SYS] 已就绪：port=54642
+2026-12-08T17:14:22+08:00 [ERR] [INFO] 2026-12-08 17:14:22,604 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:14:22+08:00 [ERR] [INFO] 2026-12-08 17:14:22,679 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:14:22+08:00 [ERR] [INFO] 2026-12-08 17:14:22,679 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:14:23+08:00 [ERR] [INFO] 2026-12-08 17:14:23,389 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:14:23+08:00 [ERR] [INFO] 2026-12-08 17:14:23,390 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:14:23+08:00 [ERR] [INFO] 2026-12-08 17:14:23,391 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:14:23+08:00 [ERR] [INFO] 2026-12-08 17:14:23,460 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:14:23+08:00 [ERR] [INFO] 2026-12-08 17:14:23,482 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:14:23+08:00 [ERR] [INFO] 2026-12-08 17:14:23,482 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:14:23+08:00 [ERR] 2026-12-08 17:14:23,876 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796721262574_9b7ad8 duration_ms=1301
+2026-12-08T17:20:36+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T17:20:37+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 56717, "pid": 36688}
+2026-12-08T17:20:37+08:00 [ERR] 2026-12-08 17:20:37,168 INFO skillhub.adapter: 监听 http://127.0.0.1:56717（adapter=ocr）
+2026-12-08T17:20:37+08:00 [ERR] 2026-12-08 17:20:37,168 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T17:20:38+08:00 [ERR] 2026-12-08 17:20:38,072 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T17:20:38+08:00 [SYS] 已就绪：port=56717
+2026-12-08T17:20:38+08:00 [ERR] [INFO] 2026-12-08 17:20:38,330 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:20:38+08:00 [ERR] [INFO] 2026-12-08 17:20:38,400 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:20:38+08:00 [ERR] [INFO] 2026-12-08 17:20:38,400 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:20:39+08:00 [ERR] [INFO] 2026-12-08 17:20:39,188 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:20:39+08:00 [ERR] [INFO] 2026-12-08 17:20:39,191 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:20:39+08:00 [ERR] [INFO] 2026-12-08 17:20:39,191 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:20:39+08:00 [ERR] [INFO] 2026-12-08 17:20:39,266 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:20:39+08:00 [ERR] [INFO] 2026-12-08 17:20:39,291 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:20:39+08:00 [ERR] [INFO] 2026-12-08 17:20:39,292 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:20:39+08:00 [ERR] 2026-12-08 17:20:39,736 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796721638298_e6a116 duration_ms=1437
+2026-12-08T17:27:43+08:00 [SYS] 启动：E:\Anaconda\envs\local-ocr\python.exe（SKILLHUB_PYTHON）
+2026-12-08T17:27:43+08:00 [OUT] {"event": "ready", "adapter_id": "ocr", "port": 59167, "pid": 32008}
+2026-12-08T17:27:43+08:00 [ERR] 2026-12-08 17:27:43,449 INFO skillhub.adapter: 监听 http://127.0.0.1:59167（adapter=ocr）
+2026-12-08T17:27:43+08:00 [ERR] 2026-12-08 17:27:43,449 INFO skillhub.adapter: 初始化开始：adapter=ocr
+2026-12-08T17:27:44+08:00 [ERR] 2026-12-08 17:27:44,334 INFO skillhub.adapter: 已就绪：adapter=ocr skills=['image_ocr']
+2026-12-08T17:27:44+08:00 [SYS] 已就绪：port=59167
+2026-12-08T17:27:44+08:00 [ERR] [INFO] 2026-12-08 17:27:44,407 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:27:44+08:00 [ERR] [INFO] 2026-12-08 17:27:44,479 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:27:44+08:00 [ERR] [INFO] 2026-12-08 17:27:44,479 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-08T17:27:45+08:00 [ERR] [INFO] 2026-12-08 17:27:45,262 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:27:45+08:00 [ERR] [INFO] 2026-12-08 17:27:45,264 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:27:45+08:00 [ERR] [INFO] 2026-12-08 17:27:45,264 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-08T17:27:45+08:00 [ERR] [INFO] 2026-12-08 17:27:45,334 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-08T17:27:45+08:00 [ERR] [INFO] 2026-12-08 17:27:45,356 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:27:45+08:00 [ERR] [INFO] 2026-12-08 17:27:45,356 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-08T17:27:45+08:00 [ERR] 2026-12-08 17:27:45,785 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1796722064376_d960de duration_ms=1408

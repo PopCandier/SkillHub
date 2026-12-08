@@ -26,8 +26,9 @@ from .protocol import (
     skill_by_id,
 )
 from .workspace import Workspace, workspace
+from . import script
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "BaseAdapter",
@@ -45,6 +46,7 @@ __all__ = [
     "now_iso",
     "ok",
     "profile",
+    "script",
     "shutdown",
     "skill",
     "skill_by_id",

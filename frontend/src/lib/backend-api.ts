@@ -48,6 +48,10 @@ export interface LiveAdapter {
   bound?: boolean
   profile?: Record<string, unknown>
   pythonHint?: string
+  baseUrl?: string
+  prefix?: string
+  sdkVersion?: string
+  integration?: string
 }
 
 export interface SkillDiff {
@@ -80,11 +84,24 @@ export interface TaskRecord {
   source?: string
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  })
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  timeoutMs = 20000,
+): Promise<T> {
+  // 后端没起时避免请求无限挂起（Vite 代理可能等待很久）
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  let res: Response
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      signal: ctrl.signal,
+      ...init,
+    })
+  } finally {
+    clearTimeout(timer)
+  }
   const text = await res.text()
   let data: any = {}
   try {
@@ -115,6 +132,11 @@ export const stopAdapter = (id: string) =>
     method: 'POST',
     body: '{}',
   })
+
+export const adapterHealth = (id: string) =>
+  request<{ ok: boolean; online: boolean; adapter: LiveAdapter; health: Record<string, unknown> }>(
+    `/adapters/${encodeURIComponent(id)}/health`,
+  )
 
 export const refreshAdapter = (id: string) =>
   request<RefreshResult>(`/adapters/${encodeURIComponent(id)}/refresh`, {
@@ -159,7 +181,8 @@ export const invokeComposite = (
 export async function backendAvailable(): Promise<boolean> {
   try {
     const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), 1500)
+    // 首次请求经过 Vite 代理可能较慢，放宽到 4s；失败后心跳会 1s 重试
+    const timer = setTimeout(() => ctrl.abort(), 4000)
     const res = await fetch(`${BASE}/health`, { signal: ctrl.signal })
     clearTimeout(timer)
     return !!res?.ok

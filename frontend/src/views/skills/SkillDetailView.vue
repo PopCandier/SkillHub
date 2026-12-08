@@ -15,6 +15,7 @@ import {
   SparklesIcon,
   SquareIcon,
   Trash2Icon,
+  ArrowLeftIcon,
 } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -884,8 +885,8 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
                 row-key="id"
                 empty-title="还没有输入参数"
                 empty-description="没有参数的 Skill 只能执行固定的行为。"
-                empty-action-label="新增参数"
-                @empty-action="openCreateParam"
+                :empty-action-label="skill.type === 'composite' ? '新增参数' : undefined"
+                @empty-action="skill.type === 'composite' && openCreateParam()"
               >
                 <template #cell-name="{ row }">
                   <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{{ row.name }}</code>
@@ -966,8 +967,8 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
                 row-key="id"
                 empty-title="还没有输出定义"
                 empty-description="建议至少声明一个输出字段，便于 Agent 理解返回结构。"
-                empty-action-label="新增输出"
-                @empty-action="openCreateOutput"
+                :empty-action-label="skill.type === 'composite' ? '新增输出' : undefined"
+                @empty-action="skill.type === 'composite' && openCreateOutput()"
               >
                 <template #cell-name="{ row }">
                   <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{{ row.name }}</code>
@@ -1306,7 +1307,7 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
           </div>
 
           <DialogFooter>
-            <Button variant="outline" size="sm" @click="editOpen = false">取消</Button>
+            <Button class="mr-auto" variant="outline" size="sm" @click="editOpen = false"><ArrowLeftIcon /></Button>
             <Button size="sm" @click="saveEdit">保存</Button>
           </DialogFooter>
         </DialogContent>
@@ -1374,7 +1375,7 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
           </div>
 
           <DialogFooter>
-            <Button variant="outline" size="sm" @click="paramOpen = false">取消</Button>
+            <Button class="mr-auto" variant="outline" size="sm" @click="paramOpen = false"><ArrowLeftIcon /></Button>
             <Button size="sm" @click="saveParam">{{ paramEditingId ? '保存' : '新增' }}</Button>
           </DialogFooter>
         </DialogContent>
@@ -1431,7 +1432,7 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
           </div>
 
           <DialogFooter>
-            <Button variant="outline" size="sm" @click="outputOpen = false">取消</Button>
+            <Button class="mr-auto" variant="outline" size="sm" @click="outputOpen = false"><ArrowLeftIcon /></Button>
             <Button size="sm" @click="saveOutput">{{ outputEditingId ? '保存' : '新增' }}</Button>
           </DialogFooter>
         </DialogContent>

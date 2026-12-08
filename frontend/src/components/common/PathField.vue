@@ -6,7 +6,9 @@
  * 注意：浏览器安全沙箱只能拿到文件名 / webkitRelativePath，绝对路径需桌面端或后端补齐。
  */
 import { ref } from 'vue'
-import { FolderOpenIcon } from '@lucide/vue'
+import {
+  FolderOpenIcon,
+} from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'

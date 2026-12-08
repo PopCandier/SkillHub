@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import os
+import threading
+import time
 
 from .controller.api import App, make_server, web_dir
 from .controller.manager import Manager, ManagerError
@@ -67,6 +70,19 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  workspace : {manager.root}")
     print(f"  plugins   : {manager.plugin_dir}")
     print(f"  adapter lab: http://{host}:{port}/")
+
+    # Web adapter 心跳：每 15 秒探测一次 /health，结果写进 adapter 状态
+    def web_heartbeat() -> None:
+        interval = float(os.environ.get("SKILLHUB_WEB_HEARTBEAT_SECONDS") or 15)
+        while True:
+            try:
+                manager.check_web_adapters()
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(interval)
+
+    threading.Thread(target=web_heartbeat, daemon=True, name="web-heartbeat").start()
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:

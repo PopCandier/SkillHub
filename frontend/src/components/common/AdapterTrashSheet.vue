@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { ArchiveRestoreIcon, RefreshCwIcon, Trash2Icon } from '@lucide/vue'
+import {
+  ArchiveRestoreIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+} from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
