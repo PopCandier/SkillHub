@@ -270,6 +270,8 @@ export interface AppSettings {
   autoGenerateSkillMd: boolean
   agentScanDirs: string[]
   defaultTimeoutSeconds: number
+  /** 新建 Adapter 的默认空闲超时（秒） */
+  idleTimeoutSeconds: number
   logLevel: 'debug' | 'info' | 'warn' | 'error'
   maxConcurrency: number
   apiKeys: ApiKeyItem[]

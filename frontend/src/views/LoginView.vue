@@ -5,9 +5,9 @@ import {
   EyeIcon,
   EyeOffIcon,
   LockIcon,
-  SparklesIcon,
   UserIcon,
 } from '@lucide/vue'
+import BrandMark from '@/components/common/BrandMark.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -45,39 +45,42 @@ async function submit() {
 
 <template>
   <div class="grid min-h-svh lg:grid-cols-2">
-    <!-- 品牌区 -->
-    <div class="relative hidden overflow-hidden bg-foreground lg:flex lg:flex-col lg:justify-between lg:p-10">
-      <div class="flex items-center gap-2 text-background">
-        <div class="flex size-8 items-center justify-center rounded-lg bg-background/15">
-          <SparklesIcon class="size-4" />
-        </div>
+    <!-- 品牌区（流光背景） -->
+    <div class="aurora relative hidden overflow-hidden lg:flex lg:flex-col lg:justify-between lg:p-10">
+      <!-- 流动光斑 -->
+      <div class="aurora-blob aurora-blob-1" />
+      <div class="aurora-blob aurora-blob-2" />
+      <div class="aurora-blob aurora-blob-3" />
+      <div class="aurora-grid" />
+      <div class="aurora-vignette" />
+
+      <div class="relative z-10 flex items-center gap-2 text-white">
+        <BrandMark :size="32" />
         <span class="text-sm font-medium">{{ settings.platformName }}</span>
       </div>
 
-      <div class="max-w-sm text-background">
+      <div class="relative z-10 max-w-sm text-white">
         <h1 class="text-2xl font-semibold leading-snug">连接你的 AI 项目，赋能你的 Agent</h1>
-        <p class="mt-2 text-sm text-background/70">Connect your AI projects. Empower your agents.</p>
+        <p class="mt-2 text-sm text-white/70">Connect your AI projects. Empower your agents.</p>
         <div class="mt-6 flex flex-wrap gap-1.5">
           <span
             v-for="tag in ['Adapter 接入', 'Skill 元数据', '环境隔离', '任务可追踪']"
             :key="tag"
-            class="rounded-md border border-background/20 px-2 py-1 text-xs text-background/80"
+            class="rounded-md border border-white/20 bg-white/5 px-2 py-1 text-xs text-white/80 backdrop-blur-sm"
           >
             {{ tag }}
           </span>
         </div>
       </div>
 
-      <p class="text-xs text-background/50">v0.1.0 · 本地部署 · 数据不出内网</p>
+      <p class="relative z-10 font-mono text-[11px] tracking-[0.2em] text-white/35">v0.1.0</p>
     </div>
 
     <!-- 表单区 -->
     <div class="flex items-center justify-center bg-background px-6 py-12">
       <div class="w-full max-w-[340px]">
         <div class="mb-8 flex items-center gap-2 lg:hidden">
-          <div class="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <SparklesIcon class="size-4" />
-          </div>
+          <BrandMark :size="32" />
           <span class="text-sm font-medium">{{ settings.platformName }}</span>
         </div>
 
@@ -140,7 +143,7 @@ async function submit() {
             </button>
           </div>
 
-          <Button type="submit" class="h-9 w-full" :disabled="auth.loading">
+          <Button type="submit" class="login-cta h-9 w-full" :disabled="auth.loading">
             {{ auth.loading ? '登录中…' : '登录' }}
           </Button>
 
@@ -150,3 +153,113 @@ async function submit() {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* ───────── 流光背景（仅登录页） ───────── */
+.aurora {
+  background:
+    radial-gradient(120% 120% at 0% 0%, #1e1b4b 0%, #0b1020 48%, #05060d 100%);
+  color: #fff;
+}
+
+.aurora-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(70px);
+  opacity: 0.55;
+  will-change: transform;
+}
+
+.aurora-blob-1 {
+  width: 34rem;
+  height: 34rem;
+  left: -8rem;
+  top: -8rem;
+  background: #2563eb;
+  animation: aurora-drift-1 24s ease-in-out infinite alternate;
+}
+
+.aurora-blob-2 {
+  width: 28rem;
+  height: 28rem;
+  right: -6rem;
+  top: 12%;
+  background: #8b5cf6;
+  animation: aurora-drift-2 28s ease-in-out infinite alternate;
+}
+
+.aurora-blob-3 {
+  width: 26rem;
+  height: 26rem;
+  left: 18%;
+  bottom: -10rem;
+  background: #06b6d4;
+  opacity: 0.4;
+  animation: aurora-drift-3 32s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-drift-1 {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(5rem, 4rem, 0) scale(1.15); }
+}
+
+@keyframes aurora-drift-2 {
+  from { transform: translate3d(0, 0, 0) scale(1.05); }
+  to { transform: translate3d(-4rem, 5rem, 0) scale(0.95); }
+}
+
+@keyframes aurora-drift-3 {
+  from { transform: translate3d(0, 0, 0) scale(0.95); }
+  to { transform: translate3d(4rem, -3rem, 0) scale(1.2); }
+}
+
+.aurora-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at 30% 20%, black 20%, transparent 72%);
+}
+
+.aurora-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(100% 100% at 50% 40%, transparent 35%, rgb(0 0 0 / 0.55) 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-blob { animation: none; }
+}
+
+/* 登录按钮：与左侧流光区呼应的渐变 */
+.login-cta {
+  position: relative;
+  overflow: hidden;
+  border: 0;
+  color: #fff;
+  background-image: linear-gradient(120deg, #2563eb 0%, #6366f1 45%, #8b5cf6 75%, #06b6d4 100%);
+  background-size: 220% 100%;
+  box-shadow: 0 8px 24px -12px rgb(99 102 241 / 0.8);
+  transition: background-position 600ms ease, box-shadow 300ms ease, transform 150ms ease;
+}
+
+.login-cta:hover:not(:disabled) {
+  background-position: 100% 0;
+  box-shadow: 0 10px 28px -10px rgb(139 92 246 / 0.85);
+}
+
+.login-cta:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.login-cta:disabled {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-cta { transition: none; }
+}
+
+</style>

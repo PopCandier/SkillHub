@@ -48,6 +48,19 @@ class App:
                 return 200, self._health()
             return self._static()
 
+        if method == "GET" and path in (
+            "/api/backend/system",
+            "/api/agent/v1/system",
+        ):
+            return 200, self._system_info()
+
+        if method == "GET" and path in (
+            "/api/backend/tasks/running",
+            "/api/agent/v1/tasks/running",
+        ):
+            running = self.manager.running_tasks()
+            return 200, {"ok": True, "count": len(running), "tasks": running}
+
         if method == "GET" and path in ("/api/backend/health", "/api/agent/v1/health"):
             return 200, self._health()
         if method == "GET" and path == "/api/backend/adapters":
@@ -304,6 +317,18 @@ class App:
         if not isinstance(data, dict):
             raise ValueError("body must be an object")
         return data
+
+    def _system_info(self) -> dict:
+        """机器信息 + 资源占用 + 运行中任务。"""
+        from .system_info import collect
+
+        return collect(
+            self.manager.root,
+            pid=os.getpid(),
+            uptime_seconds=int(time.time() - self.started_at),
+            version="0.1.0",
+            tasks=self.manager.task_summary(),
+        )
 
     def _health(self) -> dict:
         sample = None

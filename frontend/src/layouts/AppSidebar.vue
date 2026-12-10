@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import BrandMark from '@/components/common/BrandMark.vue'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  SparklesIcon,
 } from '@lucide/vue'
 import {
   Sidebar,
@@ -41,13 +41,11 @@ const health = computed(() => {
     <SidebarHeader>
       <SidebarMenu>
         <SidebarMenuItem>
-          <SidebarMenuButton size="lg" as-child>
+          <SidebarMenuButton size="lg" as-child class="[&_svg]:size-[34px]!">
             <RouterLink to="/dashboard">
-              <div class="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <SparklesIcon class="size-4" />
-              </div>
-              <div class="grid flex-1 text-left text-sm leading-tight">
-                <span class="truncate font-medium">{{ settings.platformName }}</span>
+              <BrandMark :size="34" tone="brand" />
+              <div class="grid flex-1 content-center text-left leading-tight">
+                <span class="truncate text-sm font-medium">{{ settings.platformName }}</span>
                 <span class="truncate text-xs text-muted-foreground">AI Skill 管理平台</span>
               </div>
             </RouterLink>

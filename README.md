@@ -165,6 +165,19 @@ def run_ocr(image: ImagePath) -> dict:
     return {"text": result["stdout"].strip()}
 ```
 
+执行时的工作目录默认是该 Adapter 的 workspace 根目录：
+
+```
+plugin/<adapter_id>/workspace
+```
+
+所以 `["python", "tools/ocr.py"]` 会执行 `plugin/<id>/workspace/tools/ocr.py`。
+需要其它目录时显式传 `cwd`：
+
+```python
+script.run(["python", "D:/projects/ocr/main.py"], cwd="D:/projects/ocr")
+```
+
 `@startup` 适合注入临时环境变量或检查依赖：
 
 ```python
@@ -178,13 +191,15 @@ def prepare():
 
 ## Agent 接入
 
-平台提供三个稳定 HTTP 接口（详见前端「平台 API」页面）：
+平台提供以下稳定 HTTP 接口（详见前端「平台 API」页面）：
 
 | 接口 | 用途 |
 | --- | --- |
 | `GET /api/agent/v1/skills` | 获取所有启用的 Skill |
 | `GET /api/agent/v1/skills/<id>` | 获取 Skill 元数据 + Markdown |
 | `POST /api/agent/v1/skills/<id>/invoke` | 调用 Skill（自动找 Adapter，支持 base64 附件） |
+| `GET /api/agent/v1/system` | 本机信息、CPU/内存/磁盘/GPU 与任务概览 |
+| `GET /api/agent/v1/tasks/running` | 正在执行的任务列表 |
 
 ```json
 POST /api/agent/v1/skills/image_ocr/invoke

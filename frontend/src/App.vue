@@ -1,12 +1,20 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, watch } from 'vue'
 import { Toaster } from '@/components/ui/sonner'
 import { useCatalogStore } from '@/stores/catalog'
+import { useSettingsStore } from '@/stores/settings'
+import { applyTheme } from '@/lib/theme'
 
 const catalog = useCatalogStore()
+const settings = useSettingsStore()
+
+watch(
+  () => settings.settings.theme,
+  (mode) => applyTheme(mode),
+  { immediate: true },
+)
 
 onMounted(() => {
-  // 立即加载一次（后端已在线时秒出数据），再启动心跳兜底
   void catalog.loadAll()
   catalog.startHeartbeat()
 })

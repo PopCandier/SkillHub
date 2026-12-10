@@ -424,7 +424,7 @@ def run_ocr(image: ImagePath) -> dict:
 | --- | --- | --- |
 | \`cmd\` | 必填 | **命令列表**（不支持字符串） |
 | \`params\` | \`{}\` | 替换命令里的 \`{name}\`（单层） |
-| \`cwd\` | workspace 根目录 | 工作目录 |
+| \`cwd\` | \`plugin/<id>/workspace\` | 工作目录；相对路径基于它解析 |
 | \`env\` | \`None\` | 追加变量，同名覆盖 |
 | \`stdin\` | \`None\` | 标准输入 |
 | \`timeout\` | \`60\` | 超时秒数 |
@@ -440,6 +440,23 @@ def run_ocr(image: ImagePath) -> dict:
 - 非 JSON 输出时 \`parsed\` 为 \`None\`
 - 超时 → \`EXECUTION_TIMEOUT\`
 - 非零退出码 → \`EXECUTION_FAILED\`（带 stderr 末尾）
+
+## 工作目录
+
+默认 cwd 是该 Adapter 的 workspace 根目录，实际路径：
+
+\`\`\`
+plugin/<adapter_id>/workspace
+\`\`\`
+
+所以 \`["python", "tools/ocr.py"]\` 会执行
+\`plugin/<id>/workspace/tools/ocr.py\`；脚本里写 \`./out/a.txt\` 也会落到这个目录下。
+
+需要其它目录时显式指定：
+
+\`\`\`python
+script.run(["python", "D:/projects/ocr/main.py"], cwd="D:/projects/ocr")
+\`\`\`
 
 ## 环境变量注入
 
@@ -477,6 +494,80 @@ def prepare():
 \`\`\`bash
 python backend/tools/gen_sdk_hint.py --target plugin/<id>
 \`\`\`
+`,
+  },
+  {
+    id: 'system',
+    title: '系统信息',
+    content: `# 系统信息
+
+用于查询**当前部署的这台电脑**的信息、资源占用和正在执行的任务。
+
+| 接口 | 说明 |
+| --- | --- |
+| \`GET /api/backend/system\` | 机器信息 + CPU / 内存 / 磁盘 / GPU + 任务概览 |
+| \`GET /api/backend/tasks/running\` | 正在执行的任务列表 |
+| \`GET /api/agent/v1/system\` | Agent 用的别名（同上） |
+| \`GET /api/agent/v1/tasks/running\` | Agent 用的别名（同上） |
+
+## GET /system
+
+\`\`\`bash
+curl http://127.0.0.1:8300/api/backend/system
+\`\`\`
+
+返回：
+
+\`\`\`json
+{
+  "ok": true,
+  "os": {
+    "system": "Windows", "release": "11", "machine": "AMD64",
+    "hostname": "DESKTOP", "processor": "Intel64 Family 6 ...",
+    "python": "3.13.5", "cpuCount": 16
+  },
+  "cpu": { "usagePct": 32.4, "loadAvg": [0.8, 0.6, 0.5] },
+  "memory": { "totalBytes": 17179869184, "usedBytes": 10995116277,
+              "availableBytes": 6184752907, "usagePct": 64.0 },
+  "disk": { "path": "E:/project", "totalBytes": 512107737088,
+            "usedBytes": 378999058432, "freeBytes": 133108678656, "usagePct": 74.0 },
+  "gpu": { "name": "RTX 4060", "usagePct": 41.0, "memUsedMb": 3276, "memTotalMb": 8192 },
+  "controller": { "pid": 1234, "uptimeSeconds": 720, "version": "0.1.0" },
+  "tasks": { "running": 1, "total": 57, "success": 54, "failed": 3 }
+}
+\`\`\`
+
+说明：
+
+- \`cpu.usagePct\` 为短采样（约 150ms）计算的使用率
+- \`memory\` / \`gpu\` 在取不到时为 \`null\`（GPU 需要 \`nvidia-smi\`）
+- \`loadAvg\` 仅 Linux / macOS 有
+- \`tasks\` 为 Controller 内存中的任务概览
+
+## GET /tasks/running
+
+\`\`\`bash
+curl http://127.0.0.1:8300/api/backend/tasks/running
+\`\`\`
+
+\`\`\`json
+{
+  "ok": true,
+  "count": 1,
+  "tasks": [
+    {
+      "id": "run_1765260000000_140",
+      "adapterId": "image-ocr",
+      "skillId": "image_ocr",
+      "source": "agent",
+      "startedAt": "2026-12-09T16:20:00+08:00",
+      "elapsedMs": 1234
+    }
+  ]
+}
+\`\`\`
+
+只包含**正在执行**的调用；完成后会进入任务记录（\`/tasks\`）。
 `,
   },
   {

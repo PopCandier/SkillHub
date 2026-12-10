@@ -206,10 +206,13 @@ class AdapterProcess:
 
             self.python_exe, self.python_source = self.resolved_python()
             if self.python_source == "sys.executable":
-                self._append_log(
-                    "WARN",
-                    "未绑定 Environment，退化用 Controller 自己的 python（可能找不到依赖）",
-                )
+                if self.runtime == "local_script":
+                    self._append_log("SYS", "本地脚本模式：使用 Controller 自己的 python 运行 adapter.py")
+                else:
+                    self._append_log(
+                        "WARN",
+                        "未绑定 Environment，退化用 Controller 自己的 python（可能找不到依赖）",
+                    )
 
             entry = self.dir / "adapter.py"
             if not entry.is_file():
@@ -228,11 +231,19 @@ class AdapterProcess:
                 self.last_error = "未绑定 Environment：请先在 Adapter 详情里选择运行环境"
                 raise ManagerError(self.last_error)
 
+            # 用 -c 引导而不是 -m：-m 会把 cwd（adapter 目录）放到 sys.path[0]，
+            # 导致 adapter 里的 skillhub_sdk/ 提示副本遮蔽真实 SDK（缺 runner 等模块）。
+            bootstrap = (
+                "import sys;"
+                f"sys.path.insert(0, {str(self.manager.src_dir)!r});"
+                "from skillhub_sdk.runner import main as _run;"
+                "raise SystemExit(_run())"
+            )
             cmd = [
                 self.python_exe,
                 "-u",
-                "-m",
-                "skillhub_sdk.runner",
+                "-c",
+                bootstrap,
                 "--adapter-dir",
                 str(self.dir),
                 "--adapter-id",
@@ -867,6 +878,8 @@ class Manager:
         self._adapters: dict[str, AdapterProcess] = {}
         self._lock = threading.RLock()
         self.tasks: deque[dict] = deque(maxlen=200)
+        # 正在执行的调用：{run_id: {adapterId, skillId, source, startedAt}}
+        self._inflight: dict[str, dict] = {}
         self._orphan_checked = False  # 孤儿进程检测只在启动时跑一次
         self._recently_stopped: dict[str, float] = {}  # adapter_id → stop timestamp
 
@@ -1065,7 +1078,7 @@ class Manager:
             result = subprocess.run(
                 [
                     "wmic", "process", "where",
-                    f"CommandLine like '%skillhub_sdk.runner%--adapter-dir%{adapter_id}%'",
+                    f"CommandLine like '%--adapter-dir%{adapter_id}%'",
                     "get", "ProcessId", "/value",
                 ],
                 capture_output=True, text=True, timeout=5,
@@ -1174,7 +1187,20 @@ class Manager:
         proc = self.get(adapter_id)
         started = time.time()
         created_at = _now()
-        envelope = proc.call(skill_id, params)
+        run_id = f"run_{int(started * 1000)}_{id(params)}"
+        with self._lock:
+            self._inflight[run_id] = {
+                "id": run_id,
+                "adapterId": adapter_id,
+                "skillId": skill_id,
+                "source": source,
+                "startedAt": created_at,
+            }
+        try:
+            envelope = proc.call(skill_id, params)
+        finally:
+            with self._lock:
+                self._inflight.pop(run_id, None)
         meta = envelope.get("metadata") or {}
         task = {
             "id": envelope.get("request_id") or f"req_{int(time.time() * 1000)}",
@@ -1194,6 +1220,32 @@ class Manager:
             self.tasks.appendleft(task)
         self._persist_task(task)
         return {"task": task, "envelope": envelope}
+
+    def running_tasks(self) -> list[dict]:
+        """正在执行的调用（耗时中的请求）。"""
+        with self._lock:
+            items = list(self._inflight.values())
+        now = time.time()
+        for item in items:
+            try:
+                started = time.mktime(time.strptime(item["startedAt"][:19], "%Y-%m-%dT%H:%M:%S"))
+                item["elapsedMs"] = int((now - started) * 1000)
+            except (ValueError, KeyError):
+                item["elapsedMs"] = None
+        return items
+
+    def task_summary(self) -> dict:
+        """任务概览：执行中 / 总数 / 失败数（含历史记录）。"""
+        with self._lock:
+            running = len(self._inflight)
+        # recent_tasks 会合并 tasks.jsonl 与内存，重启后也有历史数据
+        recent = self.recent_tasks(limit=200)
+        return {
+            "running": running,
+            "total": len(recent),
+            "failed": sum(1 for t in recent if t.get("status") == "failed"),
+            "success": sum(1 for t in recent if t.get("status") == "success"),
+        }
 
     def _persist_task(self, task: dict) -> None:
         try:

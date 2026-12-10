@@ -155,7 +155,9 @@ async function toggleRun(adapter: Adapter) {
     await checkConnection(adapter)
     return
   }
-  if (adapter.bound === false) {
+  // 只有真正需要 Python 依赖的接入方式才要求 Environment
+  const needsEnv = adapter.runtimeType !== 'local_script'
+  if (needsEnv && adapter.bound === false) {
     toast.error('请先绑定 Environment', { description: '打开详情页选择运行环境后再启动' })
     return
   }
@@ -276,7 +278,11 @@ async function doDelete(mode: 'trash' | 'delete') {
       <template #cell-name="{ row }">
         <span class="flex items-center gap-2">
           <span class="font-medium">{{ row.name }}</span>
-          <Badge v-if="(row as Adapter).bound === false" variant="outline" class="text-[10px]">
+          <Badge
+            v-if="(row as Adapter).bound === false && (row as Adapter).runtimeType !== 'local_script'"
+            variant="outline"
+            class="text-[10px]"
+          >
             待绑定环境
           </Badge>
         </span>

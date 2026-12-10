@@ -359,8 +359,11 @@ export const useCatalogStore = defineStore('catalog', {
             runtimeType,
             // 已创建但还没拉通过：没有 skill 也没同步过
             pending: !hasSkills && !synced,
-            // Web 接入不需要 Environment 绑定
-            bound: isWeb || Boolean(record?.environmentId ?? info?.environmentId),
+            // Web 接入 / 本地脚本不需要 Environment 绑定
+            bound:
+              isWeb ||
+              runtimeType === 'local_script' ||
+              Boolean(record?.environmentId ?? info?.environmentId),
             profile: (info?.profile as Record<string, unknown>) ?? {},
             pythonHint: String(info?.pythonHint ?? ''),
             startupSkills: (record?.startupSkills as string[]) ?? undefined,

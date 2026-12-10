@@ -1,209 +1,191 @@
 <script setup lang="ts">
-import { computed, ref, type Component } from 'vue'
+import { computed, onMounted, ref, type Component } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   BotIcon,
+  CheckIcon,
   GaugeIcon,
   InfoIcon,
-  KeyIcon,
-  PlusIcon,
+  PlugZapIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
   SettingsIcon,
-  ShieldCheckIcon,
-  Trash2Icon,
-  TriangleAlertIcon,
-  ArrowLeftIcon,
 } from '@lucide/vue'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import { Switch } from '@/components/ui/switch'
-import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import PageHeader from '@/components/common/PageHeader.vue'
 import FormSection from '@/components/common/FormSection.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { useSettingsStore } from '@/stores/settings'
-import type { ApiKeyItem, AppSettings } from '@/types'
-import { clone, cn, formatDateTime, uid } from '@/lib/utils'
+import type { AppSettings } from '@/types'
+import { clone, cn } from '@/lib/utils'
+import { applyTheme } from '@/lib/theme'
+import { backendHealth } from '@/lib/backend-api'
+import { listAgents, type AgentInfo } from '@/lib/agent-api'
 import { toast } from 'vue-sonner'
 
 const settings = useSettingsStore()
+const router = useRouter()
 
 /** 本地草稿：点「保存设置」才写回 store */
 const draft = ref<AppSettings>(clone(settings.settings))
 
-type TabKey = 'basic' | 'agent' | 'runtime' | 'security' | 'about'
+type TabKey = 'basic' | 'connection' | 'defaults' | 'agent' | 'about'
 
 const activeTab = ref<TabKey>('basic')
 
 const navItems: { key: TabKey; label: string; icon: Component }[] = [
-  { key: 'basic', label: '基础设置', icon: SettingsIcon },
-  { key: 'agent', label: 'Agent 配置', icon: BotIcon },
-  { key: 'runtime', label: '运行设置', icon: GaugeIcon },
-  { key: 'security', label: '安全设置', icon: ShieldCheckIcon },
+  { key: 'basic', label: '常规', icon: SettingsIcon },
+  { key: 'connection', label: '连接与目录', icon: PlugZapIcon },
+  { key: 'defaults', label: '运行默认值', icon: GaugeIcon },
+  { key: 'agent', label: 'Agent 同步', icon: BotIcon },
   { key: 'about', label: '关于', icon: InfoIcon },
 ]
 
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(settings.settings))
 
-/* ─────────────── 基础设置 ─────────────── */
+/* ─────────────── 常规 ─────────────── */
 
-const errors = ref<{ platformName?: string }>({})
+const themeOptions: { label: string; value: AppSettings['theme']; desc: string }[] = [
+  { label: '浅色', value: 'light', desc: '始终使用浅色界面' },
+  { label: '深色', value: 'dark', desc: '始终使用深色界面' },
+  { label: '跟随系统', value: 'system', desc: '随操作系统的深浅色切换' },
+]
 
-const languageOptions = [
-  { label: '简体中文', value: 'zh-CN' },
-  { label: 'English', value: 'en-US' },
-]
-const themeOptions = [
-  { label: '浅色', value: 'light' },
-  { label: '深色', value: 'dark' },
-  { label: '跟随系统', value: 'system' },
-]
 const timeFormatOptions = [
-  { label: '24 小时制', value: '24h' },
-  { label: '12 小时制', value: '12h' },
-]
-const logLevelOptions = [
-  { label: '调试 (debug)', value: 'debug' },
-  { label: '信息 (info)', value: 'info' },
-  { label: '警告 (warn)', value: 'warn' },
-  { label: '错误 (error)', value: 'error' },
+  { label: '24 小时制（14:30）', value: '24h' },
+  { label: '12 小时制（02:30 PM）', value: '12h' },
 ]
 
-function setLanguage(value: string) {
-  draft.value.language = value as AppSettings['language']
+function pickTheme(value: AppSettings['theme']) {
+  draft.value.theme = value
+  applyTheme(value) // 立即预览
 }
-function setTheme(value: string) {
-  draft.value.theme = value as AppSettings['theme']
+
+/* ─────────────── 连接与目录 ─────────────── */
+
+const health = ref<Record<string, any> | null>(null)
+const healthLoading = ref(false)
+
+const backendOnline = computed(() => Boolean(health.value?.ok))
+const origin = computed(() => (typeof window === 'undefined' ? '' : window.location.origin))
+const apiBase = computed(() => `${origin.value}/api/agent/v1`)
+
+const dirRows = computed(() => {
+  const root = String(health.value?.root ?? '')
+  if (!root) return []
+  return [
+    { label: '工作区根目录', value: root },
+    { label: 'Adapter 代码', value: String(health.value?.pluginDir ?? `${root}/plugin`) },
+    { label: '平台配置', value: `${root}/config` },
+    { label: '运行数据', value: `${root}/data` },
+  ]
+})
+
+async function refreshHealth() {
+  healthLoading.value = true
+  try {
+    health.value = await backendHealth()
+  } catch {
+    health.value = null
+  } finally {
+    healthLoading.value = false
+  }
 }
-function setTimeFormat(value: string) {
-  draft.value.timeFormat = value as AppSettings['timeFormat']
+
+async function copyText(value: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    toast.success(`已复制${label}`)
+  } catch {
+    toast.error('复制失败', { description: value })
+  }
 }
-function setLogLevel(value: string) {
-  draft.value.logLevel = value as AppSettings['logLevel']
+
+/* ─────────────── Agent 同步 ─────────────── */
+
+const agents = ref<AgentInfo[]>([])
+const agentsLoading = ref(false)
+
+async function loadAgents() {
+  agentsLoading.value = true
+  try {
+    const res = await listAgents()
+    agents.value = res.agents ?? []
+  } catch {
+    agents.value = []
+  } finally {
+    agentsLoading.value = false
+  }
 }
-function setNumberField(field: 'defaultTimeoutSeconds' | 'maxConcurrency', value: string | number) {
+
+function defaultDir(agent: AgentInfo): string {
+  const dirs = agent.skillDirs ?? []
+  return (dirs.find((d) => d.default) ?? dirs[0])?.path ?? agent.path ?? '—'
+}
+
+/* ─────────────── 保存 / 重置 ─────────────── */
+
+const resetOpen = ref(false)
+
+function setNumber(
+  field: 'defaultTimeoutSeconds' | 'idleTimeoutSeconds' | 'maxConcurrency',
+  value: string | number,
+) {
   const n = Number(value)
   draft.value[field] = Number.isFinite(n) && n > 0 ? Math.round(n) : 0
 }
 
-/* ─────────────── Agent 配置 ─────────────── */
-
-const scanDirInput = ref('')
-
-function addScanDir() {
-  const dir = scanDirInput.value.trim()
-  if (!dir) {
-    toast.error('请输入目录路径')
-    return
-  }
-  if (draft.value.agentScanDirs.includes(dir)) {
-    toast.error('该目录已在列表中', { description: dir })
-    return
-  }
-  draft.value.agentScanDirs.push(dir)
-  scanDirInput.value = ''
-  toast.success('已添加扫描目录', { description: '保存设置后生效' })
-}
-
-function removeScanDir(dir: string) {
-  draft.value.agentScanDirs = draft.value.agentScanDirs.filter((d) => d !== dir)
-  toast.success('已移除扫描目录', { description: dir })
-}
-
-/* ─────────────── 安全设置 ─────────────── */
-
-const tokenDialogOpen = ref(false)
-const newTokenName = ref('')
-const tokenError = ref('')
-
-function openTokenDialog() {
-  newTokenName.value = ''
-  tokenError.value = ''
-  tokenDialogOpen.value = true
-}
-
-/** 生成脱敏令牌值：只保留前缀与 4 位尾号 */
-function generateMasked(): string {
-  const tail = Math.random().toString(36).slice(2, 6).padEnd(4, '0')
-  return `sk-local-${'•'.repeat(12)}${tail}`
-}
-
-function addToken() {
-  const name = newTokenName.value.trim()
-  if (!name) {
-    tokenError.value = '请输入令牌名称'
-    return
-  }
-  if (draft.value.apiKeys.some((k) => k.name === name)) {
-    tokenError.value = '同名令牌已存在'
-    return
-  }
-  draft.value.apiKeys.push({
-    id: uid('key'),
-    name,
-    masked: generateMasked(),
-    createdAt: new Date().toISOString(),
-  })
-  tokenDialogOpen.value = false
-  toast.success('已生成访问令牌', { description: '保存设置后生效' })
-}
-
-function removeToken(key: ApiKeyItem) {
-  draft.value.apiKeys = draft.value.apiKeys.filter((k) => k.id !== key.id)
-  toast.success('已删除令牌', { description: key.name })
-}
-
-/* ─────────────── 关于 ─────────────── */
-
-const boundaries = [
-  '平台只负责登记、编排与代理调用，不接管 AI 项目的训练与模型权重管理。',
-  'Environment / Runtime / Adapter / Skill 语义严格分离，Skill 元数据是唯一可信源。',
-  'SKILL.md 只能由平台模板生成，页面不提供手工改写入口（仅可复制、下载、重新生成）。',
-  '依赖检测通过本机 Node 服务真实执行 Python 解释器读取；CPU / 内存 / GPU 等系统指标当前仍为占位数据。',
-]
-
-/* ─────────────── 保存 / 恢复默认 ─────────────── */
-
-const resetOpen = ref(false)
-
 function save() {
   const name = draft.value.platformName.trim()
   if (!name) {
-    errors.value = { platformName: '请输入平台名称' }
     activeTab.value = 'basic'
-    toast.error('请先完善必填项')
+    toast.error('请填写平台名称')
+    return
+  }
+  if (draft.value.defaultTimeoutSeconds <= 0 || draft.value.idleTimeoutSeconds <= 0) {
+    activeTab.value = 'defaults'
+    toast.error('超时时间必须大于 0')
+    return
+  }
+  if (draft.value.maxConcurrency <= 0) {
+    activeTab.value = 'defaults'
+    toast.error('最大并发必须大于 0')
     return
   }
   draft.value.platformName = name
   settings.update(clone(draft.value))
   draft.value = clone(settings.settings)
-  errors.value = {}
-  toast.success('设置已保存', { description: '配置已写入本机存储' })
+  applyTheme(draft.value.theme)
+  toast.success('设置已保存', { description: '已写入本机存储，立即生效' })
 }
 
 function confirmReset() {
   settings.reset()
   draft.value = clone(settings.settings)
-  errors.value = {}
+  applyTheme(draft.value.theme)
   resetOpen.value = false
   toast.success('已恢复默认设置')
 }
+
+onMounted(() => {
+  void refreshHealth()
+  void loadAgents()
+})
 </script>
 
 <template>
   <div class="flex flex-col gap-4">
-    <PageHeader title="系统设置" description="配置平台基础信息、Agent 集成、运行参数与安全策略。">
+    <PageHeader
+      title="系统设置"
+      description="平台外观、Controller 连接、新建 Adapter 的默认参数与 Agent 同步信息。"
+      :back="true"
+    >
       <template #actions>
         <Button variant="outline" size="sm" @click="resetOpen = true">
           <RotateCcwIcon />
@@ -232,258 +214,244 @@ function confirmReset() {
       </nav>
 
       <div class="flex min-w-0 flex-col gap-4">
-        <!-- 1. 基础设置 -->
-        <FormSection v-if="activeTab === 'basic'" title="基础设置" description="平台名称、默认语言与展示偏好。">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div class="grid gap-2 sm:col-span-2">
+        <!-- 常规 -->
+        <FormSection
+          v-if="activeTab === 'basic'"
+          title="常规"
+          description="这些设置保存在本机浏览器，保存后立即生效。"
+        >
+          <div class="grid gap-4">
+            <div class="grid gap-2">
               <Label for="platform-name">平台名称</Label>
-              <Input
-                id="platform-name"
-                :model-value="draft.platformName"
-                class="h-9"
-                placeholder="例如：SkillHub"
-                :aria-invalid="!!errors.platformName"
-                @update:model-value="draft.platformName = String($event)"
-              />
-              <p v-if="errors.platformName" class="text-xs text-destructive">{{ errors.platformName }}</p>
-              <p v-else class="text-xs text-muted-foreground">显示在侧边栏、登录页与 SKILL.md 头部，必填。</p>
+              <Input id="platform-name" v-model="draft.platformName" placeholder="SkillHub" />
+              <p class="text-xs text-muted-foreground">显示在侧边栏与页面标题。</p>
             </div>
 
-            <div class="grid gap-2">
-              <Label for="platform-language">默认语言</Label>
-              <SelectField
-                id="platform-language"
-                :model-value="draft.language"
-                :options="languageOptions"
-                @update:model-value="setLanguage"
-              />
-            </div>
+            <Separator />
 
             <div class="grid gap-2">
-              <Label for="platform-theme">默认主题</Label>
-              <SelectField
-                id="platform-theme"
-                :model-value="draft.theme"
-                :options="themeOptions"
-                @update:model-value="setTheme"
-              />
+              <Label>主题</Label>
+              <div class="grid gap-2 sm:grid-cols-3">
+                <button
+                  v-for="opt in themeOptions"
+                  :key="opt.value"
+                  type="button"
+                  :class="[
+                    'flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors',
+                    draft.theme === opt.value
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                      : 'border-border hover:bg-muted/50',
+                  ]"
+                  @click="pickTheme(opt.value)"
+                >
+                  <span class="flex items-center gap-1.5 text-sm font-medium">
+                    <CheckIcon v-if="draft.theme === opt.value" class="size-3.5" />
+                    {{ opt.label }}
+                  </span>
+                  <span class="text-xs text-muted-foreground">{{ opt.desc }}</span>
+                </button>
+              </div>
             </div>
 
-            <div class="grid gap-2">
-              <Label for="platform-time-format">时间格式</Label>
+            <Separator />
+
+            <div class="grid gap-2 sm:max-w-xs">
+              <Label for="time-format">时间格式</Label>
               <SelectField
-                id="platform-time-format"
+                id="time-format"
                 :model-value="draft.timeFormat"
                 :options="timeFormatOptions"
-                @update:model-value="setTimeFormat"
+                @update:model-value="draft.timeFormat = $event as AppSettings['timeFormat']"
               />
+              <p class="text-xs text-muted-foreground">影响任务记录、日志等时间显示。</p>
+            </div>
+
+            <Separator />
+
+            <div class="grid gap-2 sm:max-w-xs">
+              <Label for="language">界面语言</Label>
+              <Input id="language" model-value="简体中文" disabled />
+              <p class="text-xs text-muted-foreground">当前仅提供简体中文界面。</p>
             </div>
           </div>
         </FormSection>
 
-        <!-- 2. Agent 配置 -->
-        <FormSection v-if="activeTab === 'agent'" title="Agent 配置" description="Skill 产物输出位置与 Agent 扫描目录。">
-          <div class="flex flex-col gap-4">
+        <!-- 连接与目录 -->
+        <FormSection
+          v-if="activeTab === 'connection'"
+          title="Controller 连接"
+          description="前端通过同源 /api/backend 访问本机 Controller。"
+        >
+          <div class="grid gap-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge :variant="backendOnline ? 'default' : 'outline'">
+                {{ backendOnline ? 'Controller 在线' : 'Controller 离线' }}
+              </Badge>
+              <span v-if="health" class="text-xs text-muted-foreground">
+                v{{ health.version }} · PID {{ health.pid }} · 运行
+                {{ Math.floor((health.uptime_s ?? 0) / 60) }} 分钟
+              </span>
+              <Button variant="outline" size="sm" :disabled="healthLoading" @click="refreshHealth">
+                <RefreshCwIcon :class="healthLoading && 'animate-spin'" />
+                重新检测
+              </Button>
+            </div>
+
             <div class="grid gap-2">
-              <Label for="skill-output-dir">Skill 输出目录</Label>
-              <Input
-                id="skill-output-dir"
-                :model-value="draft.skillOutputDir"
-                class="h-9 font-mono text-xs"
-                placeholder="例如：F:/AI/SkillHub/skills"
-                @update:model-value="draft.skillOutputDir = String($event)"
-              />
-              <p class="text-xs text-muted-foreground">SKILL.md 与 Skill 元数据落盘目录，需对 Agent 可读。</p>
-            </div>
-
-            <Separator />
-
-            <div class="flex items-center justify-between gap-3">
-              <div class="min-w-0">
-                <p class="font-medium">自动生成 SKILL.md</p>
-                <p class="text-xs text-muted-foreground">Skill 保存时同步生成 SKILL.md 到输出目录。</p>
-              </div>
-              <Switch v-model="draft.autoGenerateSkillMd" />
-            </div>
-
-            <Separator />
-
-            <div class="flex flex-col gap-2">
-              <div class="min-w-0">
-                <p class="font-medium">Agent 扫描目录</p>
-                <p class="text-xs text-muted-foreground">平台按以下目录扫描并登记 Agent 可见的 Skill。</p>
-              </div>
-
-              <div v-if="draft.agentScanDirs.length" class="divide-y divide-border rounded-lg border border-border">
-                <div
-                  v-for="dir in draft.agentScanDirs"
-                  :key="dir"
-                  class="flex items-center gap-2 px-3 py-1.5"
-                >
-                  <span class="min-w-0 flex-1 truncate font-mono text-xs">{{ dir }}</span>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    class="text-muted-foreground hover:text-destructive"
-                    aria-label="移除扫描目录"
-                    @click="removeScanDir(dir)"
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </div>
-              </div>
-              <p v-else class="text-xs text-muted-foreground">暂'扫描目录，添加一个目录以启用扫描。</p>
-
+              <Label>服务地址</Label>
               <div class="flex items-center gap-2">
-                <Input
-                  :model-value="scanDirInput"
-                  class="h-9 font-mono text-xs"
-                  placeholder="输入目录路径后添加"
-                  @update:model-value="scanDirInput = String($event)"
-                  @keyup.enter="addScanDir"
-                />
-                <Button variant="outline" size="sm" @click="addScanDir">
-                  <PlusIcon />
-                  添加
+                <Input :model-value="origin" readonly class="font-mono text-xs" />
+                <Button variant="outline" size="sm" @click="copyText(origin, '服务地址')">复制</Button>
+              </div>
+              <p class="text-xs text-muted-foreground">
+                Controller 默认只监听 127.0.0.1，不对外网开放。
+              </p>
+            </div>
+
+            <div class="grid gap-2">
+              <Label>平台 API（给 Agent 用）</Label>
+              <div class="flex items-center gap-2">
+                <Input :model-value="apiBase" readonly class="font-mono text-xs" />
+                <Button variant="outline" size="sm" @click="copyText(apiBase, '平台 API 地址')">
+                  复制
                 </Button>
               </div>
+              <p class="text-xs text-muted-foreground">
+                GET /skills 查看能力，POST /skills/&lt;id&gt;/invoke 调用。
+                <button class="text-primary hover:underline" @click="router.push('/platform-api')">
+                  查看接口文档
+                </button>
+              </p>
+            </div>
+
+            <Separator />
+
+            <div class="grid gap-2">
+              <Label>数据目录</Label>
+              <div v-if="dirRows.length" class="divide-y divide-border rounded-lg border border-border">
+                <div v-for="row in dirRows" :key="row.label" class="flex items-center gap-3 px-3 py-2">
+                  <span class="w-28 shrink-0 text-xs text-muted-foreground">{{ row.label }}</span>
+                  <span class="min-w-0 flex-1 truncate font-mono text-xs">{{ row.value }}</span>
+                </div>
+              </div>
+              <p v-else class="text-xs text-muted-foreground">Controller 离线，无法读取目录。</p>
             </div>
           </div>
         </FormSection>
 
-        <!-- 3. 运行设置 -->
-        <FormSection v-if="activeTab === 'runtime'" title="运行设置" description="任务超时、日志级别与并发控制。">
+        <!-- 运行默认值 -->
+        <FormSection
+          v-if="activeTab === 'defaults'"
+          title="运行默认值"
+          description="仅作为新建 Adapter 的初始参数，已创建的 Adapter 不受影响。"
+        >
           <div class="grid gap-4 sm:grid-cols-2">
-            <div class="grid gap-2">
-              <Label for="default-timeout">默认任务超时（秒）</Label>
+            <div class="grid gap-1.5">
+              <Label for="idle-timeout">空闲超时（秒）</Label>
               <Input
-                id="default-timeout"
+                id="idle-timeout"
+                type="number"
+                min="30"
+                :model-value="draft.idleTimeoutSeconds"
+                @update:model-value="setNumber('idleTimeoutSeconds', $event)"
+              />
+              <p class="text-xs text-muted-foreground">无请求多久后自动退出 adapter 进程。</p>
+            </div>
+
+            <div class="grid gap-1.5">
+              <Label for="request-timeout">请求超时（秒）</Label>
+              <Input
+                id="request-timeout"
                 type="number"
                 min="1"
                 :model-value="draft.defaultTimeoutSeconds"
-                class="h-9 tabular-nums"
-                @update:model-value="setNumberField('defaultTimeoutSeconds', $event)"
+                @update:model-value="setNumber('defaultTimeoutSeconds', $event)"
               />
-              <p class="text-xs text-muted-foreground">Skill 未单独配置超时时的兜底值，建议 300 - 3600。</p>
+              <p class="text-xs text-muted-foreground">单次 Skill 调用的最长等待时间。</p>
             </div>
 
-            <div class="grid gap-2">
-              <Label for="log-level">默认日志级别</Label>
-              <SelectField
-                id="log-level"
-                :model-value="draft.logLevel"
-                :options="logLevelOptions"
-                @update:model-value="setLogLevel"
-              />
-            </div>
-
-            <div class="grid gap-2">
-              <Label for="max-concurrency">最大并发任务数</Label>
+            <div class="grid gap-1.5">
+              <Label for="max-concurrency">最大并发</Label>
               <Input
                 id="max-concurrency"
                 type="number"
                 min="1"
                 :model-value="draft.maxConcurrency"
-                class="h-9 tabular-nums"
-                @update:model-value="setNumberField('maxConcurrency', $event)"
+                @update:model-value="setNumber('maxConcurrency', $event)"
               />
-              <p class="text-xs text-muted-foreground">超出并发的任务进入队列等待，不直接失败。</p>
+              <p class="text-xs text-muted-foreground">同一 Adapter 同时处理的请求数。</p>
             </div>
+          </div>
+
+          <div class="mt-4 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            实际值写入 `config/adapters/&lt;id&gt;.json` 的 `limits`，可在 Adapter 详情页查看。
           </div>
         </FormSection>
 
-        <!-- 4. 安全设置 -->
-        <FormSection v-if="activeTab === 'security'" title="安全设置" description="访问令牌、密钥脱敏与本机登录策略。">
-          <div class="flex flex-col gap-4">
-            <div class="flex flex-col gap-2">
-              <div class="flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <p class="font-medium">访问令牌</p>
-                  <p class="text-xs text-muted-foreground">供本机 Agent 调用 SkillHub 接口使用，仅保存脱敏值。</p>
-                </div>
-                <Button variant="outline" size="sm" @click="openTokenDialog">
-                  <PlusIcon />
-                  新增令牌
-                </Button>
-              </div>
+        <!-- Agent 同步 -->
+        <FormSection
+          v-if="activeTab === 'agent'"
+          title="Agent 同步"
+          description="平台按内置目录写入 SKILL.md 与 index.json，同步动作在 Agent 页面执行。"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-muted-foreground">
+              共 {{ agents.length }} 个 Agent（{{ agents.filter((a) => a.kind === 'preset').length }} 个内置）
+            </p>
+            <Button variant="outline" size="sm" @click="router.push('/agents')">前往 Agent 页面</Button>
+          </div>
 
-              <div v-if="draft.apiKeys.length" class="divide-y divide-border rounded-lg border border-border">
-                <div v-for="key in draft.apiKeys" :key="key.id" class="flex items-center gap-3 px-3 py-2">
-                  <KeyIcon class="size-3.5 shrink-0 text-muted-foreground" />
-                  <div class="min-w-0 flex-1">
-                    <p class="truncate font-medium">{{ key.name }}</p>
-                    <p class="truncate font-mono text-xs text-muted-foreground">{{ key.masked }}</p>
-                  </div>
-                  <span class="shrink-0 text-[10px] text-muted-foreground">
-                    {{ formatDateTime(key.createdAt) }}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    class="text-muted-foreground hover:text-destructive"
-                    aria-label="删除令牌"
-                    @click="removeToken(key)"
-                  >
-                    <Trash2Icon />
-                  </Button>
+          <div v-if="agents.length" class="mt-3 divide-y divide-border rounded-lg border border-border">
+            <div v-for="agent in agents" :key="agent.id" class="flex items-center gap-3 px-3 py-2">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="truncate text-sm">{{ agent.name }}</span>
+                  <Badge variant="outline" class="text-[10px]">
+                    {{ agent.kind === 'preset' ? '内置' : '自定义' }}
+                  </Badge>
                 </div>
+                <p class="truncate font-mono text-[11px] text-muted-foreground">{{ defaultDir(agent) }}</p>
               </div>
-              <p v-else class="text-xs text-muted-foreground">暂'访问令牌，点击「新增令牌」生成。</p>
+            </div>
+          </div>
+          <p v-else-if="agentsLoading" class="mt-3 text-xs text-muted-foreground">读取中…</p>
+          <p v-else class="mt-3 text-xs text-muted-foreground">Controller 离线，无法读取 Agent 列表。</p>
+        </FormSection>
+
+        <!-- 关于 -->
+        <FormSection v-if="activeTab === 'about'" title="关于" description="版本信息与能力边界。">
+          <div class="grid gap-4">
+            <div class="grid gap-2 sm:grid-cols-2">
+              <div class="rounded-lg border border-border px-3 py-2">
+                <p class="text-xs text-muted-foreground">平台</p>
+                <p class="text-sm font-medium">{{ settings.platformName }}</p>
+              </div>
+              <div class="rounded-lg border border-border px-3 py-2">
+                <p class="text-xs text-muted-foreground">Controller</p>
+                <p class="text-sm font-medium">{{ health?.version ?? '未连接' }}</p>
+              </div>
             </div>
 
             <Separator />
 
-            <div class="flex flex-col gap-2.5">
-              <label class="flex items-center gap-2">
-                <Checkbox v-model="draft.maskSecrets" />
-                <span>密钥脱敏</span>
-                <span class="text-xs text-muted-foreground">界面与日志中隐藏密钥、令牌的完整值</span>
-              </label>
-
-              <label class="flex items-center gap-2">
-                <Checkbox v-model="draft.allowLocalLogin" />
-                <span>允许本机账号登录</span>
-                <span class="text-xs text-muted-foreground">关闭后仅接受访问令牌调用</span>
-              </label>
+            <div class="grid gap-2">
+              <p class="text-sm font-medium">接入方式</p>
+              <ul class="grid gap-1 text-xs text-muted-foreground">
+                <li>· Embedded：在 Adapter 进程内用 @skill 实现</li>
+                <li>· 本地 Web 直连：服务端嵌入 skillhub_web，平台直接调用</li>
+                <li>· Web 代理：用 @skill(http=...) 转发到已有服务或第三方 API</li>
+                <li>· Local Script：用 script.run 调本机命令行</li>
+              </ul>
             </div>
 
-            <div class="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700">
-              <TriangleAlertIcon class="mt-0.5 shrink-0" />
-              <span>
-                访问令牌与密钥只保存在本机浏览器存储中，不会上传到任何远端服务；请在共享设备上关闭「允许本机账号登录」并保持密钥脱敏开启。
-              </span>
-            </div>
-          </div>
-        </FormSection>
+            <Separator />
 
-        <!-- 5. 关于 -->
-        <FormSection v-if="activeTab === 'about'" title="关于" description="产品信息与能力边界说明。">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div class="min-w-0">
-              <p class="text-xs text-muted-foreground">产品名称</p>
-              <p class="mt-0.5">{{ draft.platformName || 'SkillHub' }}</p>
+            <div class="grid gap-2">
+              <p class="text-sm font-medium">技术栈</p>
+              <p class="text-xs text-muted-foreground">
+                Python 标准库 Controller · Vue 3 + Vite + Tailwind + shadcn-vue · JSON 配置（无数据库）
+              </p>
             </div>
-            <div class="min-w-0">
-              <p class="text-xs text-muted-foreground">版本号</p>
-              <p class="mt-0.5 tabular-nums">v0.1.0</p>
-            </div>
-            <div class="min-w-0">
-              <p class="text-xs text-muted-foreground">构建版本</p>
-              <p class="mt-0.5 truncate font-mono text-xs">2026.11.30-dev.1</p>
-            </div>
-            <div class="min-w-0">
-              <p class="text-xs text-muted-foreground">版权</p>
-              <p class="mt-0.5">© 2026 SkillHub · 本地 AI Skill 接入平台</p>
-            </div>
-          </div>
-
-          <Separator class="my-4" />
-
-          <div class="flex flex-col gap-2">
-            <p class="font-medium">能力边界说明</p>
-            <ul class="flex list-disc flex-col gap-1.5 pl-4 text-sm text-muted-foreground">
-              <li v-for="line in boundaries" :key="line">{{ line }}</li>
-            </ul>
           </div>
         </FormSection>
       </div>
@@ -491,37 +459,11 @@ function confirmReset() {
 
     <ConfirmDialog
       v-model="resetOpen"
-      title="恢复默认设置"
-      description="所有基础设置、Agent 配置、运行参数与安全策略都会回到初始值，当前访问令牌将被清空。"
+      title="恢复默认设置？"
+      description="仅重置本机的界面偏好与运行默认值，不影响 Adapter、Skill 与 Agent 数据。"
       confirm-label="恢复默认"
+      :destructive="false"
       @confirm="confirmReset"
     />
-
-    <Dialog v-model:open="tokenDialogOpen">
-      <DialogContent class="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>新增访问令牌</DialogTitle>
-          <DialogDescription>输入名称后生成令牌，页面仅展示脱敏值。</DialogDescription>
-        </DialogHeader>
-
-        <div class="grid gap-2">
-          <Label for="token-name">令牌名称</Label>
-          <Input
-            id="token-name"
-            :model-value="newTokenName"
-            class="h-9"
-            placeholder="例如：本机 Agent 调用令牌"
-            :aria-invalid="!!tokenError"
-            @update:model-value="newTokenName = String($event)"
-          />
-          <p v-if="tokenError" class="text-xs text-destructive">{{ tokenError }}</p>
-        </div>
-
-        <DialogFooter>
-          <Button class="mr-auto" variant="outline" size="sm" @click="tokenDialogOpen = false"><ArrowLeftIcon /></Button>
-          <Button size="sm" @click="addToken">生成令牌</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   </div>
 </template>

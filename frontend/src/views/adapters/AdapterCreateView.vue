@@ -26,6 +26,7 @@ import FormSection from '@/components/common/FormSection.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import { useCatalogStore } from '@/stores/catalog'
 import { openFolder, scaffoldPlugin, writeConfig } from '@/lib/host-api'
+import { useSettingsStore } from '@/stores/settings'
 import { refreshAdapter, type SkillDiff, type SkillMeta } from '@/lib/backend-api'
 import { copyText } from '@/lib/utils'
 import { ENVIRONMENT_TYPE_LABEL, RUNTIME_TYPE_LABEL, type RuntimeType } from '@/types'
@@ -209,6 +210,15 @@ interface CreatedAdapter {
   syncedAt: string
 }
 
+const appSettings = useSettingsStore()
+
+/** 新建 Adapter 的运行参数：取自「系统设置 → 运行默认值」 */
+const defaultLimits = computed(() => ({
+  idleTimeoutSeconds: appSettings.settings.idleTimeoutSeconds || 600,
+  requestTimeoutSeconds: appSettings.settings.defaultTimeoutSeconds || 120,
+  maxConcurrency: appSettings.settings.maxConcurrency || 1,
+}))
+
 const created = ref<CreatedAdapter | null>(null)
 const refreshing = ref(false)
 
@@ -251,6 +261,7 @@ async function submit() {
       projectPath: '',
       skills: [],
       syncedAt: '',
+      limits: defaultLimits.value,
       createdAt: now,
       updatedAt: now,
     }

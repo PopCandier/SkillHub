@@ -14,9 +14,16 @@ Adapter 里直接用：
         return {"text": (result["parsed"] or {}).get("text", "")}
 
 约定：
-- 默认 cwd 是 workspace 根目录
+- 默认 cwd 是 adapter 的 workspace 根目录，绝对路径为
+  ``plugin/<adapter_id>/workspace``（可用 ``cwd=`` 覆盖）
+- 命令、脚本、输出里的**相对路径**都基于 cwd 解析
 - 默认 parse="json"：解析成功放 parsed，失败为 None（不抛错）
 - 非零退出码默认抛 EXECUTION_FAILED，超时抛 EXECUTION_TIMEOUT
+
+例：
+
+    script.run(["python", "tools/ocr.py", "{image}"], params={"image": image})
+    # 实际执行：plugin/<id>/workspace/tools/ocr.py
 """
 from __future__ import annotations
 

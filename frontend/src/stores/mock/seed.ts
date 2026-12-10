@@ -834,7 +834,8 @@ export const seedSettings: AppSettings = {
   skillOutputDir: 'F:/AI/SkillHub/skills',
   autoGenerateSkillMd: true,
   agentScanDirs: ['F:/AI/SkillHub/skills', 'C:/Users/Admin/.agent/skills'],
-  defaultTimeoutSeconds: 1800,
+  defaultTimeoutSeconds: 120,
+  idleTimeoutSeconds: 600,
   logLevel: 'info',
   maxConcurrency: 4,
   apiKeys: [

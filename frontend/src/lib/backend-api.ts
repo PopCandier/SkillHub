@@ -115,6 +115,38 @@ async function request<T>(
 
 export const backendHealth = () => request<{ ok: boolean; root: string; sampleImage?: string }>('/health')
 
+export interface SystemInfo {
+  ok: boolean
+  os: {
+    system: string
+    release: string
+    version?: string
+    machine: string
+    hostname: string
+    processor?: string
+    python: string
+    cpuCount: number
+  }
+  cpu: { usagePct: number | null; loadAvg: number[] | null }
+  memory: {
+    totalBytes: number
+    usedBytes: number | null
+    availableBytes?: number | null
+    usagePct: number | null
+  } | null
+  disk: { path: string; totalBytes: number; usedBytes: number; freeBytes?: number; usagePct: number }
+  gpu: { name: string; usagePct: number; memUsedMb: number; memTotalMb: number } | null
+  controller: { pid: number; uptimeSeconds: number; version: string; startedAt?: string }
+  tasks: { running: number; total: number; failed: number; success: number }
+}
+
+/** 本机信息 + 资源占用 + 任务概览 */
+export const systemInfo = () => request<SystemInfo>('/system')
+
+/** 正在执行的任务 */
+export const runningTasks = () =>
+  request<{ ok: boolean; count: number; tasks: Record<string, unknown>[] }>('/tasks/running')
+
 export const listAdapters = () =>
   request<{ ok: boolean; adapters: LiveAdapter[] }>('/adapters')
 

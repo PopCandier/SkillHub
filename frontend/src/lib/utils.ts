@@ -20,12 +20,29 @@ export function uid(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+/** 读取时间格式偏好（设置页可切换 24h / 12h） */
+function timeFormat(): '24h' | '12h' {
+  try {
+    const raw = localStorage.getItem('skillhub.settings')
+    if (!raw) return '24h'
+    return (JSON.parse(raw)?.timeFormat as '24h' | '12h') || '24h'
+  } catch {
+    return '24h'
+  }
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  if (timeFormat() === '12h') {
+    const hour = d.getHours() % 12 || 12
+    const suffix = d.getHours() < 12 ? 'AM' : 'PM'
+    return `${date} ${pad(hour)}:${pad(d.getMinutes())} ${suffix}`
+  }
+  return `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 export function formatFromNow(iso: string | null | undefined): string {

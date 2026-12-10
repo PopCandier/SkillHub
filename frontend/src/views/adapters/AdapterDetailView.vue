@@ -192,6 +192,7 @@ const runtimeCardDescription = computed(() => {
 
 const environmentCardDescription = computed(() => {
   const e = environment.value
+  if (adapter.value?.runtimeType === 'local_script') return '本地脚本不需要 Environment'
   if (!e) return '未绑定 Environment'
   const shared = catalog.environmentUsageCount(e.id)
   return `${ENVIRONMENT_TYPE_LABEL[e.type]} · Python ${e.pythonVersion} · 被 ${shared} 个 Adapter 共享`
