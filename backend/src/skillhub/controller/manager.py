@@ -11,6 +11,7 @@ import ast
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -21,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import platform_config
 from .workspace import WorkspaceManager
 
 
@@ -30,6 +32,55 @@ class ManagerError(RuntimeError):
 
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+_LEVEL_PATTERN = re.compile(r"\b(TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|CRITICAL|FATAL)\b")
+_LEVEL_ALIAS = {"WARNING": "WARN", "CRITICAL": "ERROR", "FATAL": "ERROR", "TRACE": "DEBUG"}
+
+
+def _classify_level(channel: str, message: str) -> str:
+    """按内容判级别：很多库把 INFO 写到 stderr，不能一律当错误。"""
+    upper = message.upper()
+    if "TRACEBACK" in upper or "EXCEPTION" in upper:
+        return "ERROR"
+    found = _LEVEL_PATTERN.search(upper)
+    if found:
+        level = found.group(1)
+        level = _LEVEL_ALIAS.get(level, level)
+        if level in ("ERROR", "WARN", "INFO", "DEBUG"):
+            return level
+    return "WARN" if channel == "ERR" else "INFO"
+
+
+def _capture_logs(proc: "AdapterProcess", before_ids: set[int]) -> list[dict]:
+    """取出本次调用窗口内新增的进程输出，压成任务记录里的 logs。
+
+    只保留调用期间产生的行（调用前已有的不算）；条目上限 100 行、
+    总字符上限 20000，避免任务 JSONL 被日志撑大。
+    """
+    fresh = [entry for entry in proc.logs(tail=400) if id(entry) not in before_ids]
+
+    rows: list[dict] = []
+    budget = 20_000
+    for entry in fresh[-100:]:
+        channel = str(entry.get("channel") or "OUT")
+        message = str(entry.get("message") or "")
+        if len(message) > 2_000:
+            message = message[:2_000] + "…"
+        if budget <= 0:
+            rows.append({"time": entry.get("time"), "level": "INFO", "source": channel,
+                         "message": "（后续日志已省略）"})
+            break
+        budget -= len(message)
+        rows.append(
+            {
+                "time": entry.get("time"),
+                "level": _classify_level(channel, message),
+                "source": channel,
+                "message": message,
+            }
+        )
+    return rows
 
 
 def _read_json(path: Path, default: Any = None) -> Any:
@@ -270,6 +321,8 @@ class AdapterProcess:
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYTHONUNBUFFERED"] = "1"
             env["SKILLHUB_ADAPTER_ID"] = self.id
+            # 平台与 Adapter 之间的令牌（插件目录里不存密钥）
+            env["SKILLHUB_ADAPTER_TOKEN"] = self._adapter_token()
 
             # 确保 workspace 目录存在
             self.workspace.ensure()
@@ -658,8 +711,63 @@ class AdapterProcess:
             raise ManagerError("adapter 未运行")
         return f"http://127.0.0.1:{self.port}{path}"
 
+    def workspace_usage(self) -> int:
+        """工作区总大小（字节），60 秒缓存避免频繁遍历。"""
+        cached = getattr(self, "_ws_cache", None)
+        now = time.time()
+        if cached and now - cached[0] < 60:
+            return cached[1]
+        total = 0
+        root = self.workspace.root
+        if root.is_dir():
+            for dirpath, _dirnames, filenames in os.walk(root):
+                for name in filenames:
+                    try:
+                        total += (Path(dirpath) / name).stat().st_size
+                    except OSError:
+                        pass
+        self._ws_cache = (now, total)
+        return total
+
+    def invalidate_workspace_cache(self) -> None:
+        self._ws_cache = None
+
+    def add_workspace_delta(self, request_id: str) -> int:
+        """把本次请求新写入的文件大小累加到缓存，不做全量扫描。"""
+        cached = getattr(self, "_ws_cache", None)
+        if not cached or not request_id:
+            return self.workspace_usage()
+
+        delta = 0
+        for folder in (
+            self.workspace.input_path(request_id),
+            self.workspace.output_path(request_id),
+        ):
+            if not folder.is_dir():
+                continue
+            for dirpath, _dirnames, filenames in os.walk(folder):
+                for name in filenames:
+                    try:
+                        delta += (Path(dirpath) / name).stat().st_size
+                    except OSError:
+                        pass
+        self._ws_cache = (time.time(), cached[1] + delta)
+        return self._ws_cache[1]
+
+    def _adapter_token(self) -> str:
+        from .identity import adapter_token, load_or_create_secret
+
+        return adapter_token(load_or_create_secret(self.manager.root), self.id)
+
+    def _auth_headers(self, base: dict | None = None) -> dict:
+        headers = dict(base or {})
+        headers["X-SkillHub-Token"] = self._adapter_token()
+        return headers
+
     def get(self, path: str, timeout: float = 5) -> dict:
-        req = urllib.request.Request(self._url(path), method="GET")
+        req = urllib.request.Request(
+            self._url(path), method="GET", headers=self._auth_headers()
+        )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
@@ -669,7 +777,7 @@ class AdapterProcess:
             self._url(path),
             data=data,
             method="POST",
-            headers={"Content-Type": "application/json"},
+            headers=self._auth_headers({"Content-Type": "application/json"}),
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -838,6 +946,8 @@ class AdapterProcess:
             "skills": skills,
             "syncedAt": self.meta.get("syncedAt") or "",
             "limits": self.limits,
+            "workspaceBytes": self.workspace_usage(),
+            "workspaceQuotaMb": self.manager.effective_quota_mb(self.id),
             "pluginPath": str(self.dir),
             "baseUrl": self.base_url if getattr(self, "is_web", False) else "",
             "prefix": self.prefix if getattr(self, "is_web", False) else "",
@@ -878,6 +988,8 @@ class Manager:
         self._adapters: dict[str, AdapterProcess] = {}
         self._lock = threading.RLock()
         self.tasks: deque[dict] = deque(maxlen=200)
+        self.tasks_dir = self.data_dir / "tasks"
+        self._migrate_tasks()
         # 正在执行的调用：{run_id: {adapterId, skillId, source, startedAt}}
         self._inflight: dict[str, dict] = {}
         self._orphan_checked = False  # 孤儿进程检测只在启动时跑一次
@@ -916,6 +1028,16 @@ class Manager:
             if project and Path(project).name == adapter_id:
                 return data
         return {}
+
+    def effective_quota_mb(self, adapter_id: str) -> int:
+        """工作区配额：Adapter 单独设置优先，未设置时回落到平台默认值。"""
+        explicit = int((self.adapter_config(adapter_id) or {}).get("workspaceQuotaMb") or 0)
+        if explicit > 0:
+            return explicit
+        try:
+            return int(platform_config.load(self.root).get("workspaceQuotaMb") or 0)
+        except (OSError, ValueError, TypeError):
+            return 0
 
     def adapter_meta(self, adapter_id: str) -> dict:
         cfg = self.adapter_config(adapter_id)
@@ -966,7 +1088,7 @@ class Manager:
         for entry in sorted(self.plugin_dir.iterdir()):
             if not entry.is_dir():
                 continue
-            if entry.name.startswith("."):
+            if entry.name.startswith(".") or entry.name.startswith("_"):
                 continue
             if not (entry / "adapter.py").is_file():
                 continue
@@ -1183,8 +1305,48 @@ class Manager:
 
     # ───────────────── 调用与任务 ─────────────────
 
+    def _resolve_params(self, adapter_id: str, params: dict) -> dict:
+        """相对路径解析成工作区绝对路径。
+
+        Skill 和 Controller 是同一台机器、同一用户，完全可以直接访问任意路径；
+        传绝对路径最稳，避免 adapter 进程 cwd（plugin/<id>）带来的相对路径歧义。
+        解析不出来的保持原样（字面量、文件不存在等情形原样透传）。
+        """
+        root = self.get(adapter_id).workspace.root
+        resolved: dict = {}
+        for key, value in params.items():
+            if isinstance(value, str) and not Path(value).is_absolute():
+                candidate = (root / value).resolve()
+                if candidate.is_file():
+                    resolved[key] = str(candidate)
+                    continue
+            resolved[key] = value
+        return resolved
+
+    def _write_request_log(self, adapter_id: str, request_id: str, logs: list[dict]) -> None:
+        """把本次调用的进程输出写成 logs/<request_id>.log（与任务 id 一一对应）。
+
+        总日志 adapter.log 保留进程级事件（启动/就绪/回收/崩溃诊断），
+        这里只放一次调用的输出，方便按请求名直接定位文件。
+        """
+        if not request_id:
+            return
+        log_dir = self.plugin_dir / adapter_id / "logs"
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            path = log_dir / f"{request_id}.log"
+            with path.open("w", encoding="utf-8") as fh:
+                if logs:
+                    for row in logs:
+                        fh.write(f"{row.get('time')} [{row.get('source') or 'OUT'}] {row.get('message')}\n")
+                else:
+                    fh.write(f"{_now()} [SYS] 本次调用没有进程输出\n")
+        except OSError:
+            pass
+
     def invoke(self, adapter_id: str, skill_id: str, params: dict, source: str = "ui") -> dict:
         proc = self.get(adapter_id)
+        params = self._resolve_params(adapter_id, params)
         started = time.time()
         created_at = _now()
         run_id = f"run_{int(started * 1000)}_{id(params)}"
@@ -1196,6 +1358,7 @@ class Manager:
                 "source": source,
                 "startedAt": created_at,
             }
+        before_ids = {id(entry) for entry in proc.logs(tail=400)}
         try:
             envelope = proc.call(skill_id, params)
         finally:
@@ -1215,11 +1378,26 @@ class Manager:
             "elapsedMs": int((time.time() - started) * 1000),
             "error": (envelope.get("error") or {}).get("message"),
             "source": source,
+            "logs": _capture_logs(proc, before_ids),
         }
         with self._lock:
             self.tasks.appendleft(task)
         self._persist_task(task)
-        return {"task": task, "envelope": envelope}
+        # 请求级日志：logs/<request_id>.log，文件名与任务 id 一致
+        self._write_request_log(adapter_id, str(task.get("id") or ""), task.get("logs") or [])
+        # 只累计本次请求目录的大小，避免每次调用都全盘重扫
+        proc.add_workspace_delta(str(task.get("id") or ""))
+
+        warnings: list[str] = []
+        quota_mb = self.effective_quota_mb(adapter_id)
+        if quota_mb > 0:
+            used = proc.workspace_usage()
+            if used > quota_mb * 1024 * 1024:
+                warnings.append(
+                    f"工作区已用 {used / 1024 / 1024:.0f} MB，"
+                    f"超过配额 {quota_mb} MB，建议清理"
+                )
+        return {"task": task, "envelope": envelope, "warnings": warnings}
 
     def running_tasks(self) -> list[dict]:
         """正在执行的调用（耗时中的请求）。"""
@@ -1238,8 +1416,7 @@ class Manager:
         """任务概览：执行中 / 总数 / 失败数（含历史记录）。"""
         with self._lock:
             running = len(self._inflight)
-        # recent_tasks 会合并 tasks.jsonl 与内存，重启后也有历史数据
-        recent = self.recent_tasks(limit=200)
+        recent = self.all_tasks()
         return {
             "running": running,
             "total": len(recent),
@@ -1247,13 +1424,69 @@ class Manager:
             "success": sum(1 for t in recent if t.get("status") == "success"),
         }
 
+    def _task_day(self, task: dict) -> str:
+        """任务归档到哪一天：只看创建时间。
+
+        用结束时间归档会让跨零点的任务落到第二天，而界面是按天取文件，
+        只选开始那天就查不到这条记录。
+        """
+        stamp = str(task.get("createdAt") or task.get("finishedAt") or "")
+        day = stamp[:10]
+        if len(day) == 10 and day[4] == "-" and day[7] == "-":
+            return day
+        return time.strftime("%Y-%m-%d")
+
     def _persist_task(self, task: dict) -> None:
         try:
-            self.data_dir.mkdir(parents=True, exist_ok=True)
-            with (self.data_dir / "tasks.jsonl").open("a", encoding="utf-8") as fh:
+            self.tasks_dir.mkdir(parents=True, exist_ok=True)
+            path = self.tasks_dir / f"tasks-{self._task_day(task)}.jsonl"
+            with path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(task, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+    def _migrate_tasks(self) -> None:
+        """把旧的单文件 tasks.jsonl 按日期拆成 tasks/tasks-YYYY-MM-DD.jsonl。"""
+        legacy = self.data_dir / "tasks.jsonl"
+        if not legacy.is_file():
+            return
+        try:
+            lines = legacy.read_text("utf-8").splitlines()
+        except OSError:
+            return
+        try:
+            self.tasks_dir.mkdir(parents=True, exist_ok=True)
+            buckets: dict[str, list[str]] = {}
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    task = json.loads(line)
+                except ValueError:
+                    continue
+                buckets.setdefault(self._task_day(task), []).append(line)
+            for day, items in buckets.items():
+                with (self.tasks_dir / f"tasks-{day}.jsonl").open("a", encoding="utf-8") as fh:
+                    fh.write("\n".join(items) + "\n")
+            legacy.rename(legacy.with_name("tasks.jsonl.migrated"))
+        except OSError:
+            pass
+
+    def cleanup_tasks(self, days: int) -> int:
+        """删除早于保留期的任务日志，返回删除的文件数。"""
+        if days <= 0 or not self.tasks_dir.is_dir():
+            return 0
+        cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+        removed = 0
+        for path in self.tasks_dir.glob("tasks-*.jsonl"):
+            day = path.stem.replace("tasks-", "")
+            if day < cutoff:
+                try:
+                    path.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+        return removed
 
     def adapter_for_skill(self, skill_key: str) -> str | None:
         """根据单点 Skill 的 key 找到拥有它的 adapter id（必要时启动 adapter 读取 Skill）。"""
@@ -1273,65 +1506,163 @@ class Manager:
         return None
 
     def invoke_composite(self, skill: dict, params: dict) -> dict:
-        """组合 Skill：顺序调用各步骤，返回映射后的 data。"""
+        """组合 Skill：顺序调用各步骤，返回映射后的 data。
+
+        无论成功失败都写一条组合任务记录（只含链路 steps，
+        各步骤的日志留在对应子任务里，按 taskId 关联）。
+        """
         from .composite import run_composite
 
         payload = dict(params or {})
         request_id = payload.pop("__request_id__", f"req_{int(time.time() * 1000)}")
         skill_map = payload.pop("__skill_map__", {}) or {}
         created_at = _now()
+        started = time.time()
 
+        trace: list[dict] = []
+        data = None
+        error: str | None = None
+        try:
+            data = run_composite(self, skill, payload, request_id, skill_map, trace=trace)
+        except ManagerError as exc:
+            error = str(exc)
+        except Exception as exc:  # noqa: BLE001
+            # 意外错误也要留下轨迹，然后照常抛出，避免掩盖 bug
+            error = f"组合执行异常：{exc}"
+            self._persist_composite_task(skill, payload, request_id, created_at, started, trace, None, error)
+            raise
+
+        task = self._persist_composite_task(
+            skill, payload, request_id, created_at, started, trace, data, error
+        )
+        success = error is None
         envelope = {
-            "success": True,
+            "success": success,
             "request_id": request_id,
             "adapter_id": "",
-            "skill_id": skill.get("key") or skill.get("id"),
-            "data": run_composite(self, skill, payload, request_id, skill_map),
-            "error": None,
-            "metadata": {"duration_ms": 0, "composite": True},
+            "skill_id": task["skillId"],
+            "data": data,
+            "error": None if success else {"code": "EXECUTION_FAILED", "message": error},
+            "metadata": {"duration_ms": task["durationMs"], "composite": True},
         }
+        return {"task": task, "envelope": envelope}
+
+    def _persist_composite_task(
+        self,
+        skill: dict,
+        payload: dict,
+        request_id: str,
+        created_at: str,
+        started: float,
+        trace: list[dict],
+        data: Any,
+        error: str | None,
+    ) -> dict:
+        elapsed_ms = int((time.time() - started) * 1000)
         task = {
-            "id": envelope["request_id"],
+            "id": request_id,
+            "type": "composite",
             "adapterId": "",
-            "skillId": envelope["skill_id"],
-            "status": "success",
-            "params": params,
-            "data": envelope.get("data"),
-            "durationMs": 0,
+            "skillId": skill.get("key") or skill.get("id"),
+            "status": "success" if error is None else "failed",
+            "params": payload,
+            "data": data,
+            "durationMs": elapsed_ms,
             "createdAt": created_at,
             "finishedAt": _now(),
-            "elapsedMs": 0,
-            "error": None,
+            "elapsedMs": elapsed_ms,
+            "error": error,
             "source": "composite",
+            "steps": trace,
         }
         with self._lock:
             self.tasks.appendleft(task)
         self._persist_task(task)
-        return {"task": task, "envelope": envelope}
+        return task
 
-    def recent_tasks(self, limit: int = 50) -> list[dict]:
+    def _read_task_file(self, day: str) -> list[dict]:
+        """读某一天的任务文件；文件不存在或整行损坏都不抛错。"""
+        path = self.tasks_dir / f"tasks-{day}.jsonl"
+        if not path.is_file():
+            return []
+        try:
+            lines = path.read_text("utf-8").splitlines()
+        except OSError:
+            return []
         items: list[dict] = []
-        path = self.data_dir / "tasks.jsonl"
-        if path.is_file():
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
             try:
-                lines = path.read_text("utf-8").splitlines()
-            except OSError:
-                lines = []
-            for line in lines[-max(1, limit) * 2 :]:
-                try:
-                    items.append(json.loads(line))
-                except ValueError:
-                    continue
+                task = json.loads(line)
+            except ValueError:
+                continue  # 写到一半被截断的行，跳过就好
+            if isinstance(task, dict):
+                items.append(task)
+        return items
+
+    @staticmethod
+    def _task_sort_key(task: dict) -> tuple[str, str]:
+        stamp = str(task.get("createdAt") or task.get("finishedAt") or "")
+        return stamp, str(task.get("id") or "")
+
+    def tasks_of_day(self, day: str = "") -> list[dict]:
+        """某一天的任务记录（按创建时间倒序）。day 为空表示今天。
+
+        一天只读一个文件，不存在跨文件合并的问题；内存里还没落盘的
+        记录按同样的归档口径并进来。
+        """
+        day = day or time.strftime("%Y-%m-%d")
+        if len(day) != 10 or day[4] != "-" or day[7] != "-":
+            raise ManagerError(f"日期格式应为 YYYY-MM-DD：{day}")
+
+        with self._lock:
+            memory = [t for t in self.tasks if self._task_day(t) == day]
+
+        seen: set = set()
+        merged: list[dict] = []
+        for task in [*memory, *self._read_task_file(day)]:
+            tid = task.get("id")
+            if tid in seen:
+                continue
+            seen.add(tid)
+            merged.append(task)
+        merged.sort(key=self._task_sort_key, reverse=True)
+        return merged
+
+    def task_by_id(self, task_id: str) -> dict | None:
+        """按 id 找任务：先看内存，再按天从新到旧扫文件（步骤可能跨天）。"""
+        if not task_id:
+            return None
+        with self._lock:
+            for task in self.tasks:
+                if str(task.get("id")) == task_id:
+                    return task
+        if self.tasks_dir.is_dir():
+            for path in sorted(self.tasks_dir.glob("tasks-*.jsonl"), reverse=True):
+                for task in self._read_task_file(path.stem.replace("tasks-", "")):
+                    if str(task.get("id")) == task_id:
+                        return task
+        return None
+
+    def all_tasks(self) -> list[dict]:
+        """全部历史任务（去重），供概览统计使用。"""
         with self._lock:
             memory = list(self.tasks)
-        if memory:
-            seen = set()
-            merged = []
-            for task in [*memory, *reversed(items)]:
-                tid = task.get("id")
-                if tid in seen:
-                    continue
-                seen.add(tid)
-                merged.append(task)
-            return merged[: max(1, limit)]
-        return list(reversed(items))[: max(1, limit)]
+
+        merged: list[dict] = []
+        if self.tasks_dir.is_dir():
+            for path in sorted(self.tasks_dir.glob("tasks-*.jsonl")):
+                merged.extend(self._read_task_file(path.stem.replace("tasks-", "")))
+        merged.extend(memory)
+
+        seen: set = set()
+        unique: list[dict] = []
+        for task in merged:
+            tid = task.get("id")
+            if tid in seen:
+                continue
+            seen.add(tid)
+            unique.append(task)
+        return unique

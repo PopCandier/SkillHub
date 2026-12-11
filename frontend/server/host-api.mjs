@@ -5,6 +5,7 @@
  * 约定：config/ 的唯一写者是本文件；data/ 归 Python 后端。
  */
 import { Hono } from 'hono'
+import { exportAdapters, importAdapters } from './adapter-package.mjs'
 import { execFile } from 'node:child_process'
 import { existsSync, promises as fsp } from 'node:fs'
 import os from 'node:os'
@@ -423,7 +424,8 @@ app.get('/plugins', async (c) => {
   const plugins = []
   for (const entry of list) {
     if (!entry.isDirectory()) continue
-    if (entry.name.startsWith('.')) continue
+    // `.` 开头的隐藏目录不参与扫描；`_` 开头的是存放运行数据的共享目录（如 _composite）
+    if (entry.name.startsWith('.') || entry.name.startsWith('_')) continue
     const dir = path.join(dirs.plugin, entry.name)
     const manifest = await readJson(path.join(dir, 'manifest.json'))
     plugins.push({
@@ -618,6 +620,57 @@ async function generateSdkHint(id) {
     return { ok: false, error: String(e.stderr || e.message).slice(0, 300) }
   }
 }
+
+/** 导出选中的 Adapter（不含密钥与本机路径） */
+app.post('/adapters/export', async (c) => {
+  const body = await c.req.json().catch(() => ({}))
+  const ids = Array.isArray(body.ids) ? body.ids.filter((x) => typeof x === 'string') : []
+  if (!ids.length) return c.json({ error: '请选择至少一个 Adapter' }, 400)
+
+  try {
+    const { buffer, filename, count } = await exportAdapters({
+      configDir: dirs.config,
+      pluginDir: dirs.plugin,
+      ids,
+    })
+    if (!count) return c.json({ error: '选中的 Adapter 没有可导出的内容' }, 400)
+    return new Response(buffer, {
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'X-Adapter-Count': String(count),
+      },
+    })
+  } catch (e) {
+    return c.json({ error: String(e.message || e).slice(0, 300) }, 500)
+  }
+})
+
+/** 导入 Adapter 包（重名自动加 -xxx 后缀，不阻断） */
+app.post('/adapters/import', async (c) => {
+  let buffer
+  try {
+    buffer = Buffer.from(await c.req.arrayBuffer())
+  } catch {
+    return c.json({ error: '读取上传内容失败' }, 400)
+  }
+  if (!buffer.length) return c.json({ error: '请选择 zip 文件' }, 400)
+
+  try {
+    const { imported, skipped } = await importAdapters({
+      configDir: dirs.config,
+      pluginDir: dirs.plugin,
+      buffer,
+    })
+    // 给新导入的目录生成 IDE 提示副本（失败不影响导入）
+    for (const item of imported) {
+      await generateSdkHint(item.id)
+    }
+    return c.json({ ok: true, imported, skipped })
+  } catch (e) {
+    return c.json({ error: String(e.message || e).slice(0, 300) }, 400)
+  }
+})
 
 /** 生成 plugin 骨架：只有一个 adapter.py（已存在则跳过写入） */
 app.post('/plugins/:id/scaffold', async (c) => {

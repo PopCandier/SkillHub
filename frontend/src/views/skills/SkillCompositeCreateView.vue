@@ -5,8 +5,8 @@
  * 状态由 Vue Flow 自己托管（useVueFlow + addNodes/addEdges），
  * 不用 v-model 受控数组 —— 受控模式会与内部图状态互相覆盖，导致连线一放手就消失。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   VueFlow,
   ConnectionMode,
@@ -43,6 +43,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Checkbox } from '@/components/ui/checkbox'
 import PageHeader from '@/components/common/PageHeader.vue'
 import SelectField from '@/components/common/SelectField.vue'
@@ -54,6 +55,7 @@ import { writeConfig } from '@/lib/host-api'
 import { cn, uid } from '@/lib/utils'
 import {
   SKILL_CATEGORIES,
+  type CompositeFlowPositions,
   type CompositeReturnField,
   type CompositeStep,
   type SkillParamType,
@@ -66,7 +68,12 @@ import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 
 const router = useRouter()
+const route = useRoute()
 const catalog = useCatalogStore()
+
+/** 带着 ?id= 进来就是编辑已有组合 Skill，回填画布后覆盖保存 */
+const editingId = computed(() => String(route.query.id || ''))
+const isEditing = computed(() => !!editingId.value)
 
 const FLOW_ID = 'composite-canvas'
 const INPUT_ID = 'node-input'
@@ -74,7 +81,7 @@ const RETURN_ID = 'node-return'
 
 /* ───────────────────────── Vue Flow（托管状态） ───────────────────────── */
 
-const { nodes: flowNodes, edges: flowEdges, addNodes, removeNodes, addEdges, removeEdges, onConnect } = useVueFlow(FLOW_ID)
+const { nodes: flowNodes, edges: flowEdges, addNodes, removeNodes, addEdges, removeEdges, onConnect, updateNode, fitView } = useVueFlow(FLOW_ID)
 
 const initialNodes: Node[] = [
   { id: INPUT_ID, type: 'composite-input', position: { x: 40, y: 200 }, data: {} },
@@ -311,11 +318,132 @@ function syncDerivedFromEdges() {
   }
 }
 
-/** 连线变化（新增/删除节点、删除连线）后同步派生参数与返回字段 */
+/** 连线变化（新增/删除节点、删除连线）后同步派生参数与返回字段。
+ *  编辑回填期间要跳过：保存下来的参数可能已经手工删过，不能再被派生补回来。 */
 watch(
   () => flowEdges.value,
-  () => syncDerivedFromEdges(),
+  () => {
+    if (!hydrating.value) syncDerivedFromEdges()
+  },
 )
+
+/* ───────────────────────── 编辑回填（?id=） ───────────────────────── */
+
+const hydrating = ref(false)
+
+/** 组合 Skill 保存的步骤 → 画布节点 + 连线 */
+async function hydrateFromSaved() {
+  if (!editingId.value) return
+  if (!catalog.skills.length) await catalog.loadAll()
+
+  const skill = catalog.skillById(editingId.value)
+  if (!skill || skill.type !== 'composite') {
+    toast.error('找不到这个组合 Skill', { description: editingId.value })
+    router.replace('/skills')
+    return
+  }
+
+  hydrating.value = true
+  form.value = {
+    key: skill.key,
+    name: skill.name,
+    description: skill.description,
+    category: skill.category,
+    version: skill.version,
+    enabled: skill.enabled,
+    compositeType: skill.compositeType ?? 'pipeline',
+  }
+  inputParams.value = skill.parameters.map((p) => ({ ...p, id: uid('param') }))
+  returnFields.value = (skill.returns ?? []).map((r) => ({ ...r }))
+
+  const savedSteps = [...(skill.steps ?? [])].sort(
+    (a, b) => Number(a.id.replace(/^s/, '')) - Number(b.id.replace(/^s/, '')),
+  )
+  // 旧数据只存了步骤坐标数组；新数据是 {input, return, steps}
+  const savedPositions = skill.flowPositions
+  const legacy = Array.isArray(savedPositions)
+  const stepPositions = legacy ? savedPositions : (savedPositions?.steps ?? [])
+  const inputPosition = legacy ? undefined : savedPositions?.input
+  const returnPosition = legacy ? undefined : savedPositions?.return
+
+  if (inputPosition) updateNode(INPUT_ID, { position: { ...inputPosition } })
+  if (returnPosition) updateNode(RETURN_ID, { position: { ...returnPosition } })
+
+  const nodes: Node[] = savedSteps.map((step, i) => ({
+    id: `node-${uid('s')}`,
+    type: 'composite-skill',
+    position: stepPositions[i] ?? { x: 330 + (i % 2) * 290, y: 60 + Math.floor(i / 2) * 210 },
+    data: { skillId: step.skillId, note: step.note ?? '', literals: {} },
+  }))
+  addNodes(nodes)
+
+  const execStyle = { strokeWidth: 2.5, stroke: '#f59e0b', strokeDasharray: '6 4' }
+  const dataStyle = { strokeWidth: 2.5, stroke: '#94a3b8' }
+  const edges: any[] = []
+
+  const execEdge = (source: string, target: string) => ({
+    id: uid('edge'),
+    source,
+    target,
+    sourceHandle: 'exec-out',
+    targetHandle: 'exec-in',
+    markerEnd: MarkerType.ArrowClosed,
+    style: execStyle,
+    class: 'exec-connect',
+  })
+  const dataEdge = (source: string, sourceHandle: string, target: string, targetHandle: string) => ({
+    id: uid('edge'),
+    source,
+    sourceHandle,
+    target,
+    targetHandle,
+    markerEnd: MarkerType.ArrowClosed,
+    style: dataStyle,
+  })
+
+  // 执行链：输入 → s0 → s1 … → 返回
+  if (nodes.length) {
+    edges.push(execEdge(INPUT_ID, nodes[0].id))
+    for (let i = 0; i < nodes.length - 1; i++) edges.push(execEdge(nodes[i].id, nodes[i + 1].id))
+    edges.push(execEdge(nodes[nodes.length - 1].id, RETURN_ID))
+  }
+
+  // 数据绑定：$input.x / $steps.sN.data.y 还原成连线，其余当字面量
+  savedSteps.forEach((step, i) => {
+    const node = nodes[i]
+    for (const [param, raw] of Object.entries(step.bindings ?? {})) {
+      const value = String(raw ?? '')
+      const fromInput = /^\$input\.(\w+)$/.exec(value)
+      const fromStep = /^\$steps\.s(\d+)\.data\.(\w+)$/.exec(value)
+      if (fromInput) {
+        edges.push(dataEdge(INPUT_ID, `in:${fromInput[1]}`, node.id, `in:${param}`))
+      } else if (fromStep) {
+        const source = nodes[Number(fromStep[1])]
+        if (source) edges.push(dataEdge(source.id, `out:${fromStep[2]}`, node.id, `in:${param}`))
+      } else if (value) {
+        ;(node.data as any).literals[param] = value
+      }
+    }
+  })
+
+  // 返回字段连线
+  for (const field of returnFields.value) {
+    const value = String(field.from ?? '')
+    const fromInput = /^\$input\.(\w+)$/.exec(value)
+    const fromStep = /^\$steps\.s(\d+)\.data\.(\w+)$/.exec(value)
+    if (fromInput) edges.push(dataEdge(INPUT_ID, `in:${fromInput[1]}`, RETURN_ID, `ret:${field.name}`))
+    else if (fromStep) {
+      const source = nodes[Number(fromStep[1])]
+      if (source) edges.push(dataEdge(source.id, `out:${fromStep[2]}`, RETURN_ID, `ret:${field.name}`))
+    }
+  }
+
+  if (edges.length) addEdges(edges)
+  await nextTick()
+  hydrating.value = false
+  // 初始 fitView 用的是默认布局，回填后重新对齐一次
+  setTimeout(() => fitView({ padding: 0.2 }), 60)
+}
 
 const pickerOpen = ref(false)
 const pickerKeyword = ref('')
@@ -421,6 +549,7 @@ function onDocClick(e: MouseEvent) {
 
 onMounted(() => document.addEventListener('click', onDocClick))
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
+onMounted(() => void hydrateFromSaved())
 
 /* ───────────────────────── 编译：画布 → steps / returns ───────────────────────── */
 
@@ -498,7 +627,11 @@ const errors = computed(() => {
   const list: string[] = []
   if (!form.value.name.trim()) list.push('请填写名称')
   if (!/^[a-z][a-z0-9_]*$/.test(form.value.key.trim())) list.push('唯一标识需为小写字母开头')
-  if (catalog.skills.some((s) => s.key === form.value.key.trim())) list.push('该标识已被占用')
+  if (catalog.skills.some((s) => s.key === form.value.key.trim() && s.id !== editingId.value)) {
+    list.push('该标识已被占用')
+  }
+  const missing = compileResult.value.steps.filter((s) => !skillOf(s.skillId))
+  if (missing.length) list.push(`步骤引用的 Skill 已不存在：${missing.map((s) => s.skillId).join('、')}`)
   if (compileResult.value.hasCycle) list.push('连线成环：请避免 Skill 之间循环依赖')
   list.push(
     ...validateComposite(
@@ -557,22 +690,58 @@ async function save() {
   submitting.value = true
   const { steps, returns } = compileResult.value
 
-  const created = catalog.createSkill({
-    key: form.value.key.trim(),
+  // 画布节点坐标一并存下来（含开始/结束节点），下次编辑还原，不丢布局
+  const positionOf = (id: string) => {
+    const node = (flowNodes.value as any[]).find((n) => n.id === id)
+    if (!node) return undefined
+    return { x: Math.round(node.position?.x ?? 0), y: Math.round(node.position?.y ?? 0) }
+  }
+  const flowPositions: CompositeFlowPositions = {
+    input: positionOf(INPUT_ID),
+    return: positionOf(RETURN_ID),
+    steps: skillNodes.value.map((n) => ({
+      x: Math.round(n.position?.x ?? 0),
+      y: Math.round(n.position?.y ?? 0),
+    })),
+  }
+
+  const payload = {
     name: form.value.name.trim(),
     description: form.value.description.trim(),
-    type: 'composite',
-    adapterId: '',
     category: form.value.category,
     version: form.value.version.trim() || '1.0.0',
     enabled: form.value.enabled,
     compositeType: form.value.compositeType,
     parameters: inputParams.value,
-    outputs: returns.map((r) => ({ id: r.name, name: r.name, type: r.type, description: r.description, example: '' })),
-    execution: { mode: 'sync', timeoutSeconds: 600, maxConcurrency: 1, queueEnabled: true },
-    examples: [],
+    outputs: returns.map((r) => ({
+      id: r.name,
+      name: r.name,
+      type: r.type,
+      description: r.description,
+      example: '',
+    })),
+    execution: { mode: 'sync' as const, timeoutSeconds: 600, maxConcurrency: 1, queueEnabled: true },
     steps,
     returns,
+    flowPositions,
+  }
+
+  if (isEditing.value) {
+    await catalog.updateSkill(editingId.value, payload)
+    submitting.value = false
+    toast.success('组合 Skill 已更新', {
+      description: `已写入 config/skills/${editingId.value}.json（${steps.length} 步）`,
+    })
+    router.push(`/skills/${editingId.value}`)
+    return
+  }
+
+  const created = catalog.createSkill({
+    key: form.value.key.trim(),
+    ...payload,
+    type: 'composite',
+    adapterId: '',
+    examples: [],
   })
 
   const persisted = await writeConfig('skills', created.id, created)
@@ -588,7 +757,11 @@ async function save() {
 
 <template>
   <div class="flex flex-col gap-3">
-    <PageHeader title="新建组合 Skill" description="双击画布添加 Skill，拖动圆点把参数串起来，对外仍是一个普通 Skill。">
+    <PageHeader
+      back
+      :title="isEditing ? '编辑组合 Skill' : '新建组合 Skill'"
+      description="双击画布添加 Skill，拖动圆点把参数串起来，对外仍是一个普通 Skill。"
+    >
       <template #actions>
         <Button variant="outline" size="sm" @click="previewOpen = true">
           <EyeIcon />
@@ -596,7 +769,7 @@ async function save() {
         </Button>
         <Button size="sm" :disabled="submitting" @click="save">
           <RocketIcon />
-          创建
+          {{ isEditing ? '保存' : '创建' }}
         </Button>
       </template>
     </PageHeader>
@@ -608,7 +781,14 @@ async function save() {
       </div>
       <div class="grid gap-1.5">
         <Label for="c-key">唯一标识 <span class="text-destructive">*</span></Label>
-        <Input id="c-key" v-model="form.key" class="h-8 font-mono text-xs" placeholder="poster_from_image" />
+        <Input
+          id="c-key"
+          v-model="form.key"
+          class="h-8 font-mono text-xs"
+          placeholder="poster_from_image"
+          :disabled="isEditing"
+          :title="isEditing ? '唯一标识是 Agent 的调用入口，编辑时不允许修改' : undefined"
+        />
       </div>
       <div class="grid gap-1.5">
         <Label>分类</Label>
@@ -793,14 +973,7 @@ async function save() {
     </div>
     <div v-else class="flex items-center gap-1.5 rounded-lg border border-emerald-300/60 bg-emerald-50 px-3 py-2">
       <CheckIcon class="size-3.5 text-emerald-600" />
-      <span class="text-xs text-emerald-700">配置校验通过，可以创建</span>
-    </div>
-
-    <div>
-      <Button variant="outline" size="sm" @click="router.push('/skills')">
-        <ArrowLeftIcon />
-        返回列表
-      </Button>
+      <span class="text-xs text-emerald-700">{{ isEditing ? '配置校验通过，可以保存' : '配置校验通过，可以创建' }}</span>
     </div>
 
     <!-- 节点检查器 -->
@@ -885,23 +1058,66 @@ async function save() {
               <Label>步骤说明</Label>
               <Input v-model="selectedNode.data.note" class="h-8" placeholder="这一步在做什么" />
             </div>
-            <div
-              v-for="param in skillOf(selectedNode.data.skillId)?.parameters ?? []"
-              :key="param.name"
-              class="flex flex-col gap-1 rounded-lg border border-border p-3"
-            >
-              <div class="flex flex-wrap items-center gap-2">
-                <code class="font-mono text-xs">{{ param.name }}</code>
-                <span class="text-xs text-muted-foreground">{{ param.type }}</span>
-                <span v-if="param.required" class="text-xs text-destructive">必填</span>
-              </div>
-              <p v-if="param.description" class="text-[11px] text-muted-foreground">{{ param.description }}</p>
-              <Input
-                v-model="selectedNode.data.literals[param.name]"
-                class="h-8 font-mono text-xs"
-                :placeholder="param.defaultValue ?? '未连线时使用该字面量'"
-              />
-            </div>
+
+            <Tabs default-value="inputs">
+              <TabsList variant="line" class="w-full justify-start">
+                <TabsTrigger value="inputs">
+                  输入参数
+                  <span class="text-xs tabular text-muted-foreground">
+                    {{ skillOf(selectedNode.data.skillId)?.parameters.length ?? 0 }}
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="outputs">
+                  输出参数
+                  <span class="text-xs tabular text-muted-foreground">
+                    {{ skillOf(selectedNode.data.skillId)?.outputs.length ?? 0 }}
+                  </span>
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="inputs" class="mt-3 flex flex-col gap-2">
+                <div
+                  v-for="param in skillOf(selectedNode.data.skillId)?.parameters ?? []"
+                  :key="param.name"
+                  class="flex flex-col gap-1 rounded-lg border border-border p-3"
+                >
+                  <div class="flex flex-wrap items-center gap-2">
+                    <code class="font-mono text-xs">{{ param.name }}</code>
+                    <span class="text-xs text-muted-foreground">{{ param.type }}</span>
+                    <span v-if="param.required" class="text-xs text-destructive">必填</span>
+                  </div>
+                  <p v-if="param.description" class="text-[11px] text-muted-foreground">{{ param.description }}</p>
+                  <Input
+                    v-model="selectedNode.data.literals[param.name]"
+                    class="h-8 font-mono text-xs"
+                    :placeholder="param.defaultValue ?? '未连线时使用该字面量'"
+                  />
+                </div>
+                <p v-if="!skillOf(selectedNode.data.skillId)?.parameters.length" class="text-xs text-muted-foreground">
+                  该 Skill 没有声明输入参数
+                </p>
+              </TabsContent>
+
+              <TabsContent value="outputs" class="mt-3 flex flex-col gap-2">
+                <div
+                  v-for="out in skillOf(selectedNode.data.skillId)?.outputs ?? []"
+                  :key="out.name"
+                  class="flex flex-col gap-1 rounded-lg border border-border p-3"
+                >
+                  <div class="flex flex-wrap items-center gap-2">
+                    <code class="font-mono text-xs">{{ out.name }}</code>
+                    <span class="text-xs text-muted-foreground">{{ out.type }}</span>
+                  </div>
+                  <p v-if="out.description" class="text-[11px] text-muted-foreground">{{ out.description }}</p>
+                  <p class="text-[11px] text-muted-foreground">
+                    绑定方式：从该节点右侧的输出圆点拖到下游参数
+                  </p>
+                </div>
+                <p v-if="!skillOf(selectedNode.data.skillId)?.outputs.length" class="text-xs text-muted-foreground">
+                  该 Skill 没有声明输出参数
+                </p>
+              </TabsContent>
+            </Tabs>
           </template>
         </div>
       </SheetContent>

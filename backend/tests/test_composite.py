@@ -64,16 +64,21 @@ class CompositeTest(unittest.TestCase):
             ],
             "returns": [],
         }
-        try:
-            self.manager.invoke_composite(skill, {})
-        except Exception as exc:  # noqa: BLE001
-            message = str(exc)
-            # 干净环境（plugin/ 为空）下会先报「没有对应的 Adapter」
-            if "Adapter" in message:
-                self.skipTest("未安装 image_ocr 适配器，跳过绑定校验")
-            self.assertIn("missing", message)
-        else:
-            self.fail("缺少输入绑定时应当报错")
+        # 组合执行失败不再抛异常，而是返回失败 envelope，并留下组合任务记录
+        result = self.manager.invoke_composite(skill, {})
+        envelope = result["envelope"]
+        self.assertFalse(envelope["success"])
+
+        message = str((envelope.get("error") or {}).get("message") or "")
+        # 干净环境（plugin/ 为空）下会先报「没有对应的 Adapter」
+        if "Adapter" in message:
+            self.skipTest("未安装 image_ocr 适配器，跳过绑定校验")
+        self.assertIn("missing", message)
+
+        task = result["task"]
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(task["type"], "composite")
+        self.assertEqual(task["steps"][0]["status"], "failed")
 
     def test_parse_binding(self) -> None:
         self.assertEqual(composite_mod.parse_binding("ch")["kind"], "literal")

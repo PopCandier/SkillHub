@@ -15,6 +15,8 @@ import {
   SparklesIcon,
   SquareIcon,
   Trash2Icon,
+  UploadIcon,
+  XIcon,
   ArrowLeftIcon,
 } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
@@ -46,14 +48,15 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import WorkspaceBrowser from '@/components/common/WorkspaceBrowser.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import type { DataColumn } from '@/components/common/types'
 import { useCatalogStore } from '@/stores/catalog'
-import { SKILL_CATEGORIES, type Skill, type SkillOutput, type SkillParameter, type SkillParamType } from '@/types'
+import { type Skill, type SkillOutput, type SkillParameter, type SkillParamType } from '@/types'
 import { buildSkillMd } from '@/lib/skillMd'
 import { renderMarkdown } from '@/lib/markdown'
-import { copyText, downloadText, formatDateTime, formatDuration, prettyJson, uid } from '@/lib/utils'
-import { invokeComposite, invokeSkill } from '@/lib/backend-api'
+import { copyText, downloadText, fileToBase64, formatDateTime, formatDuration, prettyJson, uid } from '@/lib/utils'
+import { invokeComposite, invokeSkill, workspaceUpload, compositeWorkspacePurge } from '@/lib/backend-api'
 import { toast } from 'vue-sonner'
 
 const route = useRoute()
@@ -154,51 +157,15 @@ async function confirmLastSkillOff() {
   toast.success('已关闭并停止 Adapter', { description: `${target.name} 是最后一个启用的 Skill` })
 }
 
-/* 编辑基本信息 */
-const editOpen = ref(false)
-const editForm = reactive({ name: '', description: '', category: '', version: '' })
-const editErrors = reactive<Record<string, string>>({})
-
-const categoryOptions = computed(() => {
-  const current = skill.value?.category
-  const pool = current && !SKILL_CATEGORIES.includes(current) ? [...SKILL_CATEGORIES, current] : SKILL_CATEGORIES
-  return pool.map((item) => ({ label: item, value: item }))
-})
+/* 组合 Skill 的编辑统一走画布页（?id= 回填，文字和流程一起改） */
+function editFlow() {
+  const current = skill.value
+  if (!current) return
+  router.push({ name: 'skill-create-composite', query: { id: current.id } })
+}
 
 function clearErrors(bag: Record<string, string>) {
   for (const key of Object.keys(bag)) delete bag[key]
-}
-
-function openEdit() {
-  const current = skill.value
-  if (!current) return
-  editForm.name = current.name
-  editForm.description = current.description
-  editForm.category = current.category
-  editForm.version = current.version
-  clearErrors(editErrors)
-  editOpen.value = true
-}
-
-function saveEdit() {
-  const current = skill.value
-  if (!current) return
-  clearErrors(editErrors)
-  if (!editForm.name.trim()) editErrors.name = '请填写 Skill 名称'
-  if (!editForm.description.trim()) editErrors.description = '请填写 Skill 描述'
-  if (!editForm.version.trim()) editErrors.version = '请填写版本号'
-  if (Object.keys(editErrors).length) {
-    toast.error('请检查基本信息填写')
-    return
-  }
-  catalog.updateSkill(current.id, {
-    name: editForm.name.trim(),
-    description: editForm.description.trim(),
-    category: editForm.category || current.category,
-    version: editForm.version.trim(),
-  })
-  editOpen.value = false
-  toast.success('基本信息已保存', { description: 'SKILL.md 会按新元数据重新生成' })
 }
 
 /** 复制：平台不提供 Skill 复制，统一通过 adapter.py 调整 */
@@ -211,6 +178,12 @@ function confirmDelete() {
   if (!current) return
   catalog.deleteSkill(current.id)
   deleteOpen.value = false
+  // 组合工作区随 Skill 一起清掉（删掉后页签也不可见，留着无法操作）
+  if (current.type === 'composite') {
+    void compositeWorkspacePurge(current.id).catch(() => {
+      toast.warning('工作区未能清理', { description: 'Controller 未启动，文件仍在 plugin/composite 下' })
+    })
+  }
   toast.success('Skill 已删除', { description: current.name })
   router.push('/skills')
 }
@@ -533,6 +506,50 @@ function setBool(name: string, value: boolean) {
   invokeValues[name] = value
 }
 
+/* 文件类参数：选文件 → 上传到工作区 → 回填相对路径 */
+const fileInput = ref<HTMLInputElement | null>(null)
+const fileTarget = ref('')
+const uploadingParam = ref('')
+
+function pickFile(name: string) {
+  fileTarget.value = name
+  fileInput.value?.click()
+}
+
+async function onFilePicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = '' // 允许再次选同一个文件
+  const name = fileTarget.value
+  const current = skill.value
+  if (!file || !name || !current) return
+  // 组合 Skill 用它自己的工作区（plugin/composite/<id>/workspace）
+  const composite = current.type === 'composite'
+  const targetId = composite ? current.id : current.adapterId
+  if (!targetId) {
+    toast.error('该 Skill 没有可用的工作区')
+    return
+  }
+  uploadingParam.value = name
+  try {
+    const data = await fileToBase64(file)
+    const res = await workspaceUpload(
+      targetId,
+      file.name,
+      data,
+      'input',
+      composite ? 'composite' : 'adapter',
+    )
+    // 参数用绝对路径：同一台机器，skill 可访问任意路径，无 cwd 歧义
+    setText(name, res.absPath)
+    toast.success('文件已上传到工作区', { description: res.path })
+  } catch (e) {
+    toast.error('上传失败', { description: String((e as Error).message || e) })
+  } finally {
+    uploadingParam.value = ''
+  }
+}
+
 /** 元数据变化时补齐 / 清理表单字段，已填写的值尽量保留 */
 function syncInvokeForm() {
   const current = skill.value
@@ -681,8 +698,6 @@ async function runInvoke() {
     invoking.value = false
   }
 }
-
-const adapterReady = computed(() => adapter.value?.status === 'ready')
 </script>
 
 <template>
@@ -700,12 +715,13 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
       <PageHeader :title="skill.name" :description="skill.description" :back="true">
         <template #meta>
           <Button
+            v-if="skill.adapterId"
             variant="secondary"
             size="xs"
             @click="router.push(`/adapters/${skill.adapterId}`)"
           >
             <BlocksIcon />
-            {{ adapter?.name ?? '未关联 Adapter' }}
+            {{ adapter?.name ?? skill.adapterId }}
           </Button>
           <Badge variant="secondary">{{ skill.category }}</Badge>
           <span class="text-xs text-muted-foreground">v{{ skill.version }}</span>
@@ -729,7 +745,7 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
             <SquareIcon v-if="skill.enabled" />
             <PlayIcon v-else />
           </Button>
-          <Button v-if="skill.type === 'composite'" variant="outline" size="sm" @click="openEdit">
+          <Button v-if="skill.type === 'composite'" variant="outline" size="sm" @click="editFlow">
             <PencilIcon />
             编辑
           </Button>
@@ -762,8 +778,14 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
             编排链路
             <span class="text-xs tabular text-muted-foreground">{{ skill.steps?.length ?? 0 }}</span>
           </TabsTrigger>
+          <TabsTrigger v-if="skill.type === 'composite'" value="workspace">工作区</TabsTrigger>
           <TabsTrigger value="test">调用测试</TabsTrigger>
         </TabsList>
+
+        <!-- 组合 Skill 的工作区（plugin/composite/<id>/workspace） -->
+        <TabsContent v-if="skill.type === 'composite'" value="workspace" class="mt-3">
+          <WorkspaceBrowser :id="skill.id" kind="composite" />
+        </TabsContent>
 
         <!-- 组合 Skill 的编排链路（只读） -->
         <TabsContent v-if="skill.type === 'composite'" value="flow">
@@ -1096,20 +1118,16 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
               <div class="px-4">
                 <p class="font-medium">请求参数</p>
                 <p class="text-xs text-muted-foreground">
-                  表单按输入参数动态生成，默认值已预填；文件类参数填写工作区相对路径。
+                  表单按输入参数动态生成，默认值已预填；文件类参数选择后会上传到工作区并填入相对路径。
                 </p>
               </div>
 
               <CardContent class="flex flex-col gap-3">
                 <p
-                  v-if="!skill.enabled || !adapterReady"
+                  v-if="!skill.enabled"
                   class="rounded-lg border border-border bg-muted px-3 py-2 text-xs leading-5 text-muted-foreground"
                 >
-                  {{
-                    skill.enabled
-                      ? 'Adapter 当前未就绪，调用会返回 RUNTIME_NOT_READY。'
-                      : '该 Skill 已禁用，调用会返回 SKILL_DISABLED。'
-                  }}
+                  该 Skill 已禁用，调用会返回 SKILL_DISABLED。
                 </p>
 
                 <p
@@ -1145,17 +1163,45 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
                     @update:model-value="setText(parameter.name, $event)"
                   />
 
+                  <div
+                    v-else-if="parameter.type === 'file' || parameter.type === 'image'"
+                    class="flex flex-wrap items-center gap-2"
+                  >
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      :disabled="uploadingParam === parameter.name"
+                      @click="pickFile(parameter.name)"
+                    >
+                      <UploadIcon />
+                      {{ uploadingParam === parameter.name ? '上传中…' : '选择文件' }}
+                    </Button>
+                    <span
+                      v-if="getText(parameter.name)"
+                      class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
+                      :title="getText(parameter.name)"
+                    >
+                      {{ getText(parameter.name) }}
+                    </span>
+                    <span v-else class="text-xs text-muted-foreground">未选择文件</span>
+                    <Button
+                      v-if="getText(parameter.name)"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="清除已选文件"
+                      @click="setText(parameter.name, '')"
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+
                   <Input
                     v-else
                     :id="`invoke-${parameter.id}`"
                     :model-value="getText(parameter.name)"
                     :type="parameter.type === 'number' ? 'number' : 'text'"
                     :aria-invalid="!!invokeErrors[parameter.name]"
-                    :placeholder="
-                      parameter.type === 'file' || parameter.type === 'image'
-                        ? '工作区相对路径'
-                        : parameter.description || '请输入'
-                    "
+                    :placeholder="parameter.description || '请输入'"
                     @update:model-value="setText(parameter.name, $event)"
                   />
 
@@ -1179,6 +1225,7 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
                   {{ invoking ? '调用中…' : '发起调用' }}
                 </Button>
               </div>
+              <input ref="fileInput" type="file" class="hidden" @change="onFilePicked" />
             </Card>
 
             <Card class="gap-3">
@@ -1249,69 +1296,6 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
           </div>
         </TabsContent>
       </Tabs>
-
-      <!-- 编辑基本信息 -->
-      <Dialog v-model:open="editOpen">
-        <DialogContent class="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>编辑基本信息</DialogTitle>
-            <DialogDescription>修改后 SKILL.md 会按新元数据重新生成。</DialogDescription>
-          </DialogHeader>
-
-          <div class="flex flex-col gap-3">
-            <div class="flex flex-col gap-2">
-              <Label for="edit-name">名称</Label>
-              <Input
-                id="edit-name"
-                v-model="editForm.name"
-                :aria-invalid="!!editErrors.name"
-                placeholder="例如：图片文字识别"
-              />
-              <p v-if="editErrors.name" class="text-xs text-destructive">{{ editErrors.name }}</p>
-            </div>
-
-            <div class="flex flex-col gap-2">
-              <Label for="edit-description">描述</Label>
-              <Textarea
-                id="edit-description"
-                v-model="editForm.description"
-                rows="3"
-                :aria-invalid="!!editErrors.description"
-                placeholder="面向 Agent 的能力说明"
-              />
-              <p v-if="editErrors.description" class="text-xs text-destructive">
-                {{ editErrors.description }}
-              </p>
-            </div>
-
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div class="flex flex-col gap-2">
-                <Label for="edit-category">分类</Label>
-                <SelectField id="edit-category" v-model="editForm.category" :options="categoryOptions" />
-              </div>
-              <div class="flex flex-col gap-2">
-                <Label for="edit-version">版本</Label>
-                <Input
-                  id="edit-version"
-                  v-model="editForm.version"
-                  :aria-invalid="!!editErrors.version"
-                  placeholder="1.0.0"
-                />
-                <p v-if="editErrors.version" class="text-xs text-destructive">{{ editErrors.version }}</p>
-              </div>
-            </div>
-
-            <p class="rounded-lg bg-muted px-3 py-2 text-xs leading-5 text-muted-foreground">
-              Skill ID（<code class="font-mono">{{ skill.key }}</code>）是 Agent 调用标识，创建后不可修改。
-            </p>
-          </div>
-
-          <DialogFooter>
-            <Button class="mr-auto" variant="outline" size="sm" @click="editOpen = false"><ArrowLeftIcon /></Button>
-            <Button size="sm" @click="saveEdit">保存</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <!-- 输入参数 -->
       <Dialog v-model:open="paramOpen">
@@ -1445,7 +1429,7 @@ const adapterReady = computed(() => adapter.value?.status === 'ready')
         @update:model-value="deleteOpen = false"
         @confirm="confirmDelete"
       >
-        确认删除「{{ skill.name }}」？删除后元数据与 SKILL.md 一并移除，Agent 将无法再调用该能力，此操作不可撤销。
+        确认删除「{{ skill.name }}」？删除后元数据、SKILL.md 及其工作区文件一并移除，Agent 将无法再调用该能力，此操作不可撤销。
       </ConfirmDialog>
 
       <SkillDisableDialog

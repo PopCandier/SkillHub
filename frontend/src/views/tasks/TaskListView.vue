@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  BanIcon,
+  CalendarIcon,
   CircleXIcon,
   CopyIcon,
   EyeIcon,
@@ -25,7 +25,8 @@ import StatusBadge from '@/components/common/StatusBadge.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import type { DataColumn } from '@/components/common/types'
 import { useCatalogStore } from '@/stores/catalog'
-import { TASK_STATUS_META, TASK_TYPE_LABEL, type Task, type TaskStatus } from '@/types'
+import { TASK_STATUS_META, TASK_TYPE_LABEL, type Task, type TaskLogEntry, type TaskStatus, type TaskStepTrace } from '@/types'
+import { taskById, type TaskRecord } from '@/lib/backend-api'
 import { cn, copyText, formatDateTime, formatDuration, prettyJson } from '@/lib/utils'
 import { toast } from 'vue-sonner'
 
@@ -38,15 +39,8 @@ const catalog = useCatalogStore()
 /* ─────────────── 筛选 ─────────────── */
 
 const keyword = ref('')
-const filters = ref({ type: '', status: '', adapterId: '', skillId: '', timeRange: '' })
+const filters = ref({ type: '', status: '', adapterId: '', skillId: '' })
 const refreshing = ref(false)
-
-/** 时间范围 → 毫秒窗口 */
-const TIME_WINDOW: Record<string, number> = {
-  '1h': 60 * 60 * 1000,
-  '24h': 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
-}
 
 const filterDefs = computed(() => [
   {
@@ -85,17 +79,6 @@ const filterDefs = computed(() => [
       ...catalog.skills.map((k) => ({ label: k.name, value: k.key })),
     ],
   },
-  {
-    key: 'timeRange',
-    placeholder: '时间范围',
-    value: filters.value.timeRange,
-    options: [
-      { label: '全部时间', value: '' },
-      { label: '最近 1 小时', value: '1h' },
-      { label: '最近 24 小时', value: '24h' },
-      { label: '最近 7 天', value: '7d' },
-    ],
-  },
 ])
 
 const activeFilterCount = computed(
@@ -108,7 +91,7 @@ function onFilter(key: string, value: string) {
 
 function resetFilters() {
   keyword.value = ''
-  filters.value = { type: '', status: '', adapterId: '', skillId: '', timeRange: '' }
+  filters.value = { type: '', status: '', adapterId: '', skillId: '' }
 }
 
 /* ─────────────── 表格数据 ─────────────── */
@@ -125,10 +108,23 @@ const columns: DataColumn[] = [
   { key: 'actions', label: '', align: 'right', width: '88px' },
 ]
 
+/** YYYY-MM-DD */
+function dayString(offsetDays = 0): string {
+  const d = new Date()
+  d.setDate(d.getDate() + offsetDays)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** 任务按天归档：一天一个文件，界面只选单天 */
+const day = ref(dayString(0))
+
+async function loadDay() {
+  if (!day.value) return
+  await catalog.loadTasks(day.value)
+}
+
 const rows = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  const windowMs = TIME_WINDOW[filters.value.timeRange] || 0
-  const cutoff = windowMs ? Date.now() - windowMs : 0
 
   return catalog.tasks
     .filter((t) => {
@@ -137,7 +133,6 @@ const rows = computed(() => {
       if (filters.value.status && t.status !== filters.value.status) return false
       if (filters.value.adapterId && t.adapterId !== filters.value.adapterId) return false
       if (filters.value.skillId && t.skillId !== filters.value.skillId) return false
-      if (cutoff && new Date(t.startedAt).getTime() < cutoff) return false
       return true
     })
     .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
@@ -152,10 +147,11 @@ async function refresh() {
   refreshing.value = true
   try {
     await catalog.loadAll()
+    await loadDay()
   } finally {
     refreshing.value = false
   }
-  toast.success('任务记录已刷新')
+  toast.success('已刷新当天记录')
 }
 
 onMounted(() => {
@@ -167,12 +163,60 @@ onMounted(() => {
 const sheetOpen = ref(false)
 const selectedId = ref('')
 
-/** 始终从 store 取，保证取消任务后状态/日志即时刷新 */
 const selectedTask = computed(() => (selectedId.value ? (catalog.taskById(selectedId.value) ?? null) : null))
 
 function openTask(task: Task) {
   selectedId.value = task.id
   sheetOpen.value = true
+  if (task.steps?.length) void loadStepTasks(task)
+}
+
+/* ─────────────── 组合任务：按 taskId 关联子任务日志 ─────────────── */
+
+/** 当天列表里没有的子任务（跨天时），按 id 从后端补拉 */
+const fetchedSteps = ref<Record<string, TaskRecord>>({})
+
+async function loadStepTasks(task: Task) {
+  for (const step of task.steps ?? []) {
+    if (!step.taskId) continue
+    if (catalog.taskById(step.taskId) || fetchedSteps.value[step.taskId]) continue
+    try {
+      const res = await taskById(step.taskId)
+      fetchedSteps.value = { ...fetchedSteps.value, [step.taskId]: res.task }
+    } catch {
+      /* 子任务可能已被保留期清理，忽略 */
+    }
+  }
+}
+
+function skillName(key: string): string {
+  return catalog.skillById(key)?.name ?? key
+}
+
+/** 单个步骤的日志：优先取 store 里的子任务，其次取补拉结果 */
+function stepLogs(step: TaskStepTrace): TaskLogEntry[] {
+  const local = catalog.taskById(step.taskId)
+  if (local) return local.logs
+  const remote = fetchedSteps.value[step.taskId]
+  return (remote?.logs ?? []).map((row) => ({
+    time: row.time,
+    level: row.level,
+    message: row.message,
+  }))
+}
+
+function stepDuration(step: TaskStepTrace): number | null {
+  if (step.durationMs != null) return step.durationMs
+  return catalog.taskById(step.taskId)?.durationMs ?? fetchedSteps.value[step.taskId]?.durationMs ?? null
+}
+
+function goStepTask(step: TaskStepTrace) {
+  if (!step.taskId) return
+  if (catalog.taskById(step.taskId)) {
+    selectedId.value = step.taskId
+    return
+  }
+  toast.info('该子任务不在当前日期', { description: '跨天的子任务请在对应日期查看' })
 }
 
 function skillRouteId(key?: string): string {
@@ -185,14 +229,6 @@ function goSkill(skillId?: string) {
   if (!skillId) return
   sheetOpen.value = false
   router.push(`/skills/${skillRouteId(skillId)}`)
-}
-
-function cancelSelected() {
-  const task = selectedTask.value
-  if (!task) return
-  const ok = catalog.cancelTask(task.id)
-  if (ok) toast.success('任务已取消', { description: task.name })
-  else toast.error('无法取消该任务', { description: '仅执行中的任务可以取消' })
 }
 
 async function copyPayload(value: unknown, label: string) {
@@ -235,6 +271,26 @@ function timeLabel(iso: string): string {
         </Button>
       </template>
     </PageHeader>
+
+    <!-- 单天选择：任务按天归档，一天一个文件 -->
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="relative">
+        <CalendarIcon class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          v-model="day"
+          type="date"
+          aria-label="选择日期"
+          class="h-8 rounded-lg border border-input bg-transparent pr-2.5 pl-8 text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          @change="loadDay"
+        />
+      </div>
+      <Button variant="ghost" size="sm" :disabled="!day" @click="day = dayString(0); loadDay()">
+        今天
+      </Button>
+      <span v-if="day" class="text-xs text-muted-foreground">
+        只展示 {{ day }} 的记录，历史按保留天数自动清理
+      </span>
+    </div>
 
     <SearchFilter
       v-model:keyword="keyword"
@@ -329,7 +385,7 @@ function timeLabel(iso: string): string {
         </SheetHeader>
 
         <div v-if="selectedTask" class="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
-          <!-- 状态 + 类型 + 取消 -->
+          <!-- 状态 + 类型 -->
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <StatusBadge
@@ -338,16 +394,6 @@ function timeLabel(iso: string): string {
               />
               <Badge variant="secondary">{{ TASK_TYPE_LABEL[selectedTask.type] }}</Badge>
             </div>
-
-            <Button
-              v-if="selectedTask.status === 'running'"
-              variant="outline"
-              size="sm"
-              @click="cancelSelected"
-            >
-              <BanIcon />
-              取消任务
-            </Button>
           </div>
 
           <!-- 基本信息 -->
@@ -444,8 +490,70 @@ function timeLabel(iso: string): string {
             </p>
           </div>
 
+          <!-- 组合任务的执行链路 + 各步骤日志（按 taskId 关联子任务） -->
+          <div v-if="selectedTask.steps?.length" class="flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <p class="font-medium">执行链路</p>
+              <span class="text-xs text-muted-foreground">{{ selectedTask.steps.length }} 个步骤</span>
+            </div>
+
+            <ol class="flex flex-col gap-2">
+              <li
+                v-for="(step, i) in selectedTask.steps"
+                :key="step.id"
+                class="overflow-hidden rounded-lg border border-border"
+              >
+                <div class="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2">
+                  <span :class="cn('size-2 shrink-0 rounded-full', DOT_CLASS[step.status])" />
+                  <span class="text-xs font-medium">第 {{ i + 1 }} 步</span>
+                  <span class="min-w-0 flex-1 truncate text-xs">{{ skillName(step.skillId) }}</span>
+                  <Badge variant="outline" class="text-[10px]">
+                    {{ TASK_STATUS_META[step.status]?.label ?? step.status }}
+                  </Badge>
+                  <span class="tabular-nums text-[10px] text-muted-foreground">
+                    {{ formatDuration(stepDuration(step)) }}
+                  </span>
+                  <Button
+                    v-if="step.taskId"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="查看子任务"
+                    title="查看该步骤的子任务"
+                    @click="goStepTask(step)"
+                  >
+                    <EyeIcon />
+                  </Button>
+                </div>
+
+                <p v-if="step.error" class="px-3 py-2 text-xs text-destructive">{{ step.error }}</p>
+
+                <div
+                  v-if="stepLogs(step).length"
+                  class="max-h-48 overflow-auto px-3 py-2 font-mono text-xs"
+                >
+                  <div
+                    v-for="(log, j) in stepLogs(step)"
+                    :key="`${log.time}-${j}`"
+                    class="flex gap-2 leading-5"
+                  >
+                    <span class="shrink-0 text-muted-foreground">{{ timeLabel(log.time) }}</span>
+                    <span :class="cn('shrink-0 font-medium', LEVEL_CLASS[log.level])">
+                      {{ log.level }}
+                    </span>
+                    <span class="min-w-0 flex-1 break-words" :class="LEVEL_CLASS[log.level]">
+                      {{ log.message }}
+                    </span>
+                  </div>
+                </div>
+                <p v-else class="px-3 py-2 text-xs text-muted-foreground">
+                  {{ step.taskId ? '该步骤没有日志' : '该步骤没有执行' }}
+                </p>
+              </li>
+            </ol>
+          </div>
+
           <!-- 时间线 -->
-          <div class="flex flex-col gap-1.5">
+          <div v-if="!selectedTask.steps?.length" class="flex flex-col gap-1.5">
             <p class="font-medium">时间线</p>
             <ol v-if="selectedTask.timeline.length" class="flex flex-col">
               <li
@@ -468,8 +576,8 @@ function timeLabel(iso: string): string {
             <p v-else class="text-xs text-muted-foreground">暂无时间线记录</p>
           </div>
 
-          <!-- 执行日志 -->
-          <div class="flex flex-col gap-1.5">
+          <!-- 执行日志（组合任务的日志分散在上面的链路里） -->
+          <div v-if="!selectedTask.steps?.length" class="flex flex-col gap-1.5">
             <p class="font-medium">执行日志</p>
             <div v-if="selectedTask.logs.length" class="flex flex-col font-mono text-xs">
               <div

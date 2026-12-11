@@ -26,6 +26,7 @@ import FormSection from '@/components/common/FormSection.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import { useCatalogStore } from '@/stores/catalog'
 import { openFolder, scaffoldPlugin, writeConfig } from '@/lib/host-api'
+import { systemInfo } from '@/lib/backend-api'
 import { useSettingsStore } from '@/stores/settings'
 import { refreshAdapter, type SkillDiff, type SkillMeta } from '@/lib/backend-api'
 import { copyText } from '@/lib/utils'
@@ -244,6 +245,14 @@ async function submit() {
   submitting.value = true
   const now = new Date().toISOString()
 
+  // 工作区配额：取系统设置里的默认值（只影响本次新建）
+  let workspaceQuotaMb = 0
+  try {
+    workspaceQuotaMb = (await systemInfo()).platform?.workspaceQuotaMb ?? 0
+  } catch {
+    /* Controller 离线时默认不限制 */
+  }
+
   // ── 直连 Web：只写平台记录，不生成 plugin 目录 ──
   if (isDirectWeb.value) {
     const record = {
@@ -318,6 +327,7 @@ async function submit() {
     projectPath: `plugin/${name}`,
     skills: [],
     syncedAt: '',
+    workspaceQuotaMb,
     createdAt: now,
     updatedAt: now,
   }

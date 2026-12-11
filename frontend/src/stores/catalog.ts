@@ -9,6 +9,7 @@ import type {
   Task,
   TaskLogEntry,
   TaskStatus,
+  TaskStepTrace,
   TaskTimelineEntry,
 } from '@/types'
 import {
@@ -135,33 +136,80 @@ function metaToSkill(adapter: Adapter, meta: Record<string, any>): Skill {
 }
 
 function recordToTask(record: TaskRecord): Task {
+  const isComposite = record.type === 'composite' || (record.steps?.length ?? 0) > 0
   const success = record.status === 'success'
   const status: TaskStatus = success ? 'success' : 'failed'
   const startedAt = record.createdAt
   const finishedAt = record.finishedAt ?? record.createdAt
   const duration = record.durationMs ?? record.elapsedMs ?? 0
 
-  const logs: TaskLogEntry[] = [
-    {
-      time: startedAt,
-      level: 'INFO',
-      message: `调用 ${record.adapterId || '平台'} / ${record.skillId}`,
-    },
-  ]
-  if (success) {
-    logs.push({ time: finishedAt, level: 'INFO', message: `执行成功，耗时 ${duration} ms` })
-  } else if (record.error) {
-    logs.push({ time: finishedAt, level: 'ERROR', message: record.error })
-  }
+  const steps: TaskStepTrace[] | undefined = isComposite
+    ? (record.steps ?? []).map((step) => ({
+        id: step.id,
+        skillId: step.skillId,
+        taskId: step.taskId,
+        status: step.status === 'running' ? 'running' : step.status === 'success' ? 'success' : 'failed',
+        startedAt: step.startedAt,
+        finishedAt: step.finishedAt ?? null,
+        durationMs: step.durationMs ?? null,
+        error: step.error ?? null,
+      }))
+    : undefined
 
-  const timeline: TaskTimelineEntry[] = [
-    { time: startedAt, title: '任务开始', status: 'running' },
-    {
-      time: finishedAt,
-      title: success ? '执行完成' : '执行失败',
-      status: success ? 'success' : 'failed',
-    },
-  ]
+  // 后端记录了调用窗口内的真实进程输出；没有时（Web direct / 老数据）回落到两行摘要
+  const logs: TaskLogEntry[] = isComposite
+    ? [
+        {
+          time: startedAt,
+          level: 'INFO',
+          message: `组合任务：${steps?.length ?? 0} 个步骤，共耗时 ${duration} ms`,
+        },
+        ...(record.error
+          ? [{ time: finishedAt, level: 'ERROR' as const, message: record.error }]
+          : []),
+      ]
+    : record.logs && record.logs.length
+      ? record.logs.map((row) => ({
+          time: row.time,
+          level: row.level,
+          message: row.message,
+        }))
+      : [
+          {
+            time: startedAt,
+            level: 'INFO',
+            message: `调用 ${record.adapterId || '平台'} / ${record.skillId}`,
+          },
+          ...(success
+            ? [{ time: finishedAt, level: 'INFO' as const, message: `执行成功，耗时 ${duration} ms` }]
+            : record.error
+              ? [{ time: finishedAt, level: 'ERROR' as const, message: record.error }]
+              : []),
+        ]
+
+  // 组合任务的时间线来自真实步骤，不再是前端拼的两条
+  const timeline: TaskTimelineEntry[] = steps?.length
+    ? [
+        { time: startedAt, title: '组合开始', status: 'running' },
+        ...steps.map((step, i) => ({
+          time: step.finishedAt ?? step.startedAt ?? finishedAt,
+          title: `第 ${i + 1} 步 · ${step.skillId}${step.error ? `：${step.error}` : ''}`,
+          status: step.status,
+        })),
+        {
+          time: finishedAt,
+          title: success ? '组合完成' : '组合失败',
+          status: success ? 'success' : 'failed',
+        },
+      ]
+    : [
+        { time: startedAt, title: '任务开始', status: 'running' },
+        {
+          time: finishedAt,
+          title: success ? '执行完成' : '执行失败',
+          status: success ? 'success' : 'failed',
+        },
+      ]
 
   const data = record.data
   const responsePayload =
@@ -173,8 +221,8 @@ function recordToTask(record: TaskRecord): Task {
 
   return {
     id: record.id,
-    name: `调用 ${record.skillId}`,
-    type: 'skill_call',
+    name: isComposite ? `组合 ${record.skillId}` : `调用 ${record.skillId}`,
+    type: isComposite ? 'composite' : 'skill_call',
     adapterId: record.adapterId,
     skillId: record.skillId,
     status,
@@ -186,6 +234,7 @@ function recordToTask(record: TaskRecord): Task {
     error: record.error ?? undefined,
     logs,
     timeline,
+    steps,
   }
 }
 
@@ -193,7 +242,8 @@ function mapTaskRecords(records: TaskRecord[], skills: Skill[]): Task[] {
   return records.map((record) => {
     const task = recordToTask(record)
     const skill = skills.find((s) => s.key === record.skillId || s.id === record.skillId)
-    if (skill) task.name = skill.name
+    // 组合任务的名称已带"组合"前缀，不再被 Skill 名覆盖
+    if (skill && task.type !== 'composite') task.name = skill.name
     return task
   })
 }
@@ -243,8 +293,6 @@ export const useCatalogStore = defineStore('catalog', {
       s.adapters.filter((a) => a.environmentId === envId).length,
     runtimeUsageCount: (s) => (runtimeId: string) =>
       s.adapters.filter((a) => a.runtimeId === runtimeId).length,
-    tasksOfAdapter: (s) => (adapterId: string) =>
-      s.tasks.filter((t) => t.adapterId === adapterId),
     tasksOfSkill: (s) => (skillId: string) =>
       s.tasks.filter((t) => t.skillId === skillId),
 
@@ -290,6 +338,17 @@ export const useCatalogStore = defineStore('catalog', {
 
   actions: {
     /* ───────────────────── 全量加载（真实数据） ───────────────────── */
+
+    /** 读取某一天的任务记录（后端按天一个文件；day 为空取今天） */
+    async loadTasks(day = '') {
+      if (!(await backendAvailable())) return
+      try {
+        const res = await listBackendTasks(day)
+        this.tasks = mapTaskRecords(res.tasks, this.skills)
+      } catch {
+        /* 保留现有数据 */
+      }
+    },
 
     async loadAll(options: { silent?: boolean } = {}) {
       if (!options.silent) this.loading = true
@@ -413,7 +472,7 @@ export const useCatalogStore = defineStore('catalog', {
         this.skills = skills
         this.adapterRecordIds = adapterRecordIds
 
-        this.tasks = backendUp ? mapTaskRecords((await listBackendTasks(200)).tasks, skills) : []
+        this.tasks = backendUp ? mapTaskRecords((await listBackendTasks()).tasks, skills) : []
 
         this.loaded = true
         this.lastError = ''
@@ -859,16 +918,6 @@ export const useCatalogStore = defineStore('catalog', {
       return adapter
     },
 
-    updateRuntime() {
-      return false
-    },
-    deleteRuntime() {
-      return false
-    },
-    async detectRuntime() {
-      return null
-    },
-
     /* ───────────────────── Skill ───────────────────── */
 
     createSkill(payload: Omit<Skill, 'id' | 'createdAt' | 'updatedAt'>) {
@@ -1048,14 +1097,6 @@ export const useCatalogStore = defineStore('catalog', {
         error: null,
         metadata: { duration_ms: Math.round(performance.now() - start), mock: true },
       }
-    },
-
-    cancelTask(_id?: string) {
-      return false
-    },
-
-    addTask() {
-      return undefined
     },
 
     async saveSkillsSnapshot(id: string, skills: unknown[], syncedAt: string): Promise<boolean> {

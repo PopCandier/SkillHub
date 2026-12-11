@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import base64
+import mimetypes
+import shutil
 import json
 import os
 import re
@@ -18,10 +20,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from .manager import Manager, ManagerError
 from .skillmd import build_skill_md
+from ..version import __version__
+from . import identity, platform_config
 from .agent_sync import AgentSync
 from .workspace import WorkspaceManager
 
 ADAPTER_RE = re.compile(r"^/api/backend/adapters/([A-Za-z0-9._-]+)(?:/([a-z-]+))?$")
+# 组合 Skill 的工作区与 Adapter 同构，单独一组路由（组合没有 adapter）
+COMPOSITE_RE = re.compile(r"^/api/backend/composites/([A-Za-z0-9._-]+)(?:/([a-z-]+))?$")
 SKILL_RE = re.compile(r"^/api/backend/skills/([A-Za-z0-9._-]+)/(invoke|composite)$")
 # 给 Agent 用的稳定接口：不需要知道 adapter_id，也不需要自己拷文件
 AGENT_SKILL_RE = re.compile(r"^/api/agent/v1/skills/([A-Za-z0-9._-]+)(?:/(invoke|meta))?$")
@@ -38,15 +44,39 @@ class App:
 
     # ───────────────── 路由 ─────────────────
 
-    def handle(self, method: str, path: str, body: bytes) -> tuple[int, Any]:
+    def handle(
+        self, method: str, path: str, body: bytes, headers: Any = None
+    ) -> tuple[int, Any]:
         parsed = urlsplit(path)
         path = parsed.path
         query = parsed.query
+
+        # Agent API 鉴权：/health 保持公开（探活），其余需要 X-SkillHub-Token
+        if path.startswith("/api/agent/v1") and path != "/api/agent/v1/health":
+            if platform_config.load(self.manager.root).get("requireAgentToken", True):
+                if not self._authorized(headers):
+                    return 401, {
+                        "ok": False,
+                        "error": "未授权（401）：缺少或无效的 X-SkillHub-Token",
+                    }
 
         if method == "GET" and path in ("/", "/index.html", "/health", "/healthz", "/api/health"):
             if not self.lab:
                 return 200, self._health()
             return self._static()
+
+        if method == "POST" and path == "/api/backend/platform":
+            payload = self._json_body(body)
+            return 200, {"ok": True, "platform": platform_config.save(self.manager.root, payload)}
+
+        if method == "GET" and path == "/api/backend/device":
+            return 200, self._device_info()
+
+        if method == "GET" and path == "/api/backend/device/token":
+            return 200, {"ok": True, "token": identity.agent_token(self._agent_secret())}
+
+        if method == "POST" and path == "/api/backend/device/rotate":
+            return 200, {"ok": True, **identity.rotate(self.manager.root)}
 
         if method == "GET" and path in (
             "/api/backend/system",
@@ -69,7 +99,12 @@ class App:
         match = ADAPTER_RE.match(path)
         if match:
             adapter_id, action = match.group(1), match.group(2)
-            return self._adapter_route(method, adapter_id, action, body)
+            return self._adapter_route(method, adapter_id, action, body, query)
+
+        match = COMPOSITE_RE.match(path)
+        if match:
+            skill_id, action = match.group(1), match.group(2)
+            return self._composite_route(method, skill_id, action, body, query)
 
         match = SKILL_RE.match(path)
         if match and method == "POST":
@@ -94,13 +129,20 @@ class App:
                 return self._agent_invoke(skill_id, body)
 
         if method == "GET" and path == "/api/backend/tasks":
-            limit = 50
-            if query:
-                try:
-                    limit = int(parse_qs(query).get("limit", ["50"])[0])
-                except ValueError:
-                    limit = 50
-            return 200, {"ok": True, "tasks": self.manager.recent_tasks(limit)}
+            day = _query_value(query, "day") or time.strftime("%Y-%m-%d")
+            try:
+                tasks = self.manager.tasks_of_day(day)
+            except ManagerError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            return 200, {"ok": True, "day": day, "count": len(tasks), "tasks": tasks}
+
+        # 单个任务：组合任务的步骤可能跨天，按 id 兜底查找
+        if method == "GET" and path.startswith("/api/backend/tasks/"):
+            task_id = path[len("/api/backend/tasks/"):].strip("/")
+            task = self.manager.task_by_id(task_id) if task_id else None
+            if task is None:
+                return 404, {"ok": False, "error": f"任务不存在：{task_id}"}
+            return 200, {"ok": True, "task": task}
 
         # Agent 同步 API
         if method == "GET" and path == "/api/backend/agents":
@@ -205,15 +247,27 @@ class App:
         return 200, {"ok": True, "skill": skill, "markdown": md}
 
     def _load_composite(self, skill_id: str) -> dict | None:
-        """读取组合 skill 配置（config/skills/<key>.json）。"""
-        path = self.manager.config_dir / "skills" / f"{skill_id}.json"
-        if not path.is_file():
+        """读取组合 skill 配置：文件名 / id / key 任一匹配即可。
+
+        Agent 侧只认 key，而文件按 id 命名（config/skills/<id>.json），
+        只按文件名查会找不到。
+        """
+        skills_dir = self.manager.config_dir / "skills"
+        if not skills_dir.is_dir():
             return None
-        try:
-            data = json.loads(path.read_text("utf-8"))
-        except (ValueError, OSError):
-            return None
-        return data if isinstance(data, dict) and data.get("type") == "composite" else None
+
+        candidate = skills_dir / f"{skill_id}.json"
+        paths = [candidate] if candidate.is_file() else sorted(skills_dir.glob("*.json"))
+        for path in paths:
+            try:
+                data = json.loads(path.read_text("utf-8"))
+            except (ValueError, OSError):
+                continue
+            if not isinstance(data, dict) or data.get("type") != "composite":
+                continue
+            if path == candidate or data.get("id") == skill_id or data.get("key") == skill_id:
+                return data
+        return None
 
     def _agent_invoke(self, skill_id: str, body: bytes) -> tuple[int, Any]:
         """Agent 调用入口：按 skill key 自动找 adapter，支持 base64 附件。"""
@@ -234,25 +288,16 @@ class App:
         if composite is not None:
             if not composite.get("enabled", True):
                 return 409, {"ok": False, "error": f"组合 Skill 未启用：{skill_id}"}
-            # 附件：组合 skill 没有 adapter_id，从第一个 step 的 skill 找 adapter
+            # 附件落到组合自己的工作区（plugin/_composite/<id>/workspace），
+            # 不再借用第一个步骤 Adapter 的工作区
             attachments = payload.get("attachments") or []
             if attachments:
                 try:
-                    # 用第一个 step 的 skill 解析 adapter_id 来落盘附件
-                    first_step = (composite.get("steps") or [{}])[0]
-                    raw_skill = str(first_step.get("skillId") or "")
-                    step_adapter = raw_skill.split("__", 1)[0] if "__" in raw_skill else ""
-                    if not step_adapter:
-                        step_adapter = self.manager.adapter_for_skill(
-                            raw_skill.split("__", 1)[1] if "__" in raw_skill else raw_skill
-                        )
-                    params.update(self._materialize_attachments(step_adapter, request_id, attachments))
+                    ws = self._composite_workspace(str(composite.get("id") or skill_id))
+                    params.update(self._materialize_into(ws, request_id, attachments))
                 except Exception as exc:  # noqa: BLE001
                     return 400, {"ok": False, "error": f"附件写入失败：{exc}"}
-            try:
-                result = self.manager.invoke_composite(composite, params)
-            except ManagerError as exc:
-                return 400, {"ok": False, "error": str(exc)}
+            result = self.manager.invoke_composite(composite, {**params, "__request_id__": request_id})
             envelope = result.get("envelope") or {}
             return 200, {
                 "ok": bool(envelope.get("success")),
@@ -286,28 +331,280 @@ class App:
             "request_id": envelope.get("request_id") or request_id,
             "data": envelope.get("data"),
             "error": envelope.get("error"),
+            "warnings": result.get("warnings") or [],
         }
+
+    def _attachment_limit(self) -> int:
+        """单个附件的字节上限（config/platform.json: attachmentMaxMb）。"""
+        return int(platform_config.load(self.manager.root).get("attachmentMaxMb", 20)) * 1024 * 1024
+
+    def _resolve_attachment(self, raw: str) -> Path:
+        """本机路径附件：必须是绝对路径，且位于工作区或用户目录下。"""
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            raise ValueError(f"path 必须是绝对路径：{raw}")
+        path = path.resolve()
+        if not path.is_file():
+            raise ValueError(f"文件不存在：{raw}")
+        allowed = [self.manager.root.resolve(), Path.home().resolve()]
+        if not any(path == root or root in path.parents for root in allowed):
+            raise ValueError(f"只允许工作区或用户目录下的文件：{raw}")
+        return path
 
     def _materialize_attachments(
         self, adapter_id: str, request_id: str, attachments: list
     ) -> dict[str, str]:
+        """处理附件：
+
+        - path：不拷贝，直接把原始路径交给 Skill（需本机可读）
+        - data_base64：分块解码写入 workspace/input/<request_id>/
+        """
         ws = self.manager.get(adapter_id).workspace
+        return self._materialize_into(ws, request_id, attachments)
+
+    def _materialize_into(
+        self, ws: WorkspaceManager, request_id: str, attachments: list
+    ) -> dict[str, str]:
+        """把附件写进指定工作区（Adapter 或组合都适用）。"""
         ws.ensure()
         target = ws.input_path(request_id)
         target.mkdir(parents=True, exist_ok=True)
+        limit = self._attachment_limit()
 
         paths: dict[str, str] = {}
         for item in attachments:
             if not isinstance(item, dict):
                 continue
             param = str(item.get("param") or "image_path")
-            filename = Path(str(item.get("filename") or "upload.bin")).name
-            raw = item.get("data_base64") or ""
+
+            origin = item.get("path")
+            if origin:
+                source = self._resolve_attachment(str(origin))
+                if source.stat().st_size > limit:
+                    raise ValueError(
+                        f"{source.name} 超过附件上限 {limit // 1024 // 1024} MB"
+                    )
+                paths[param] = str(source)
+                continue
+
+            raw = str(item.get("data_base64") or "")
             if not raw:
                 continue
-            (target / filename).write_bytes(base64.b64decode(raw))
-            paths[param] = str(target / filename)
+            if len(raw) * 3 // 4 > limit:
+                raise ValueError(f"附件超过上限 {limit // 1024 // 1024} MB")
+
+            filename = Path(str(item.get("filename") or "upload.bin")).name
+            dest = target / filename
+            chunk = 4 * 1024 * 1024  # 4MB，且是 4 的倍数
+            with dest.open("wb") as fh:
+                for start in range(0, len(raw), chunk):
+                    fh.write(base64.b64decode(raw[start : start + chunk]))
+            paths[param] = str(dest.resolve())
         return paths
+
+    # ───────────────── 工作区 ─────────────────
+
+    def _composite_workspace(self, skill_id: str) -> WorkspaceManager:
+        """组合 Skill 的独立工作区：plugin/_composite/<skill-id>/workspace。
+
+        组合没有 Adapter，但步骤之间传递的文件需要一个归属；
+        目录结构与 Adapter 工作区完全一致（input / output / logs）。
+        以 _composite 包裹，不参与 adapter 扫描，也不出现在 Adapter 列表。
+        """
+        ws = WorkspaceManager(skill_id, self.manager.plugin_dir / "_composite" / skill_id)
+        ws.ensure()
+        return ws
+
+    @staticmethod
+    def _dir_size(root: Path) -> int:
+        total = 0
+        if root.is_dir():
+            for dirpath, _dirnames, filenames in os.walk(root):
+                for name in filenames:
+                    try:
+                        total += (Path(dirpath) / name).stat().st_size
+                    except OSError:
+                        pass
+        return total
+
+    def _workspace_list(self, adapter_id: str, rel: str) -> dict:
+        proc = self.manager.get(adapter_id)
+        # 用户进入工作区页面：强制重新统计一次
+        proc.invalidate_workspace_cache()
+        return self._list_workspace(
+            proc.workspace, rel, usage=proc.workspace_usage(), adapter_id=adapter_id
+        )
+
+    def _composite_workspace_list(self, skill_id: str, rel: str) -> dict:
+        ws = self._composite_workspace(skill_id)
+        return self._list_workspace(ws, rel, usage=self._dir_size(ws.root))
+
+    def _list_workspace(
+        self,
+        ws: WorkspaceManager,
+        rel: str,
+        usage: int,
+        adapter_id: str = "",
+    ) -> dict:
+        ws.ensure()
+        root = ws.root.resolve()
+        target = _safe_workspace_path(root, rel)
+        if not target.is_dir():
+            raise ManagerError(f"目录不存在：{rel or '/'}")
+
+        items = []
+        for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            try:
+                stat = child.stat()
+            except OSError:
+                continue
+            items.append(
+                {
+                    "name": child.name,
+                    "path": child.relative_to(root).as_posix(),
+                    "dir": child.is_dir(),
+                    "size": 0 if child.is_dir() else stat.st_size,
+                    "mtime": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_mtime)),
+                }
+            )
+
+        parent = ""
+        if rel:
+            parent_posix = Path(rel).parent.as_posix()
+            parent = "" if parent_posix == "." else parent_posix
+
+        config = self.manager.adapter_config(adapter_id) if adapter_id else {}
+        platform_cfg = platform_config.load(self.manager.root)
+        return {
+            "ok": True,
+            "root": str(root),
+            "path": rel,
+            "parent": parent,
+            "items": items,
+            "usageBytes": usage,
+            "quotaMb": int(config.get("workspaceQuotaMb") or 0),
+            "defaultQuotaMb": int(platform_cfg.get("workspaceQuotaMb") or 0) if adapter_id else 0,
+            # 预览上限属于平台限制，和附件上限一起配置；前端不再单独存浏览器本地
+            "previewMaxMb": int(platform_cfg.get("previewMaxMb") or 20),
+        }
+
+    def _workspace_file(self, adapter_id: str, rel: str) -> Any:
+        return self._read_workspace_file(self.manager.get(adapter_id).workspace, rel)
+
+    def _composite_workspace_file(self, skill_id: str, rel: str) -> Any:
+        return self._read_workspace_file(self._composite_workspace(skill_id), rel)
+
+    def _read_workspace_file(self, ws: WorkspaceManager, rel: str) -> Any:
+        root = ws.root.resolve()
+        target = _safe_workspace_path(root, rel)
+        if not target.is_file():
+            raise ManagerError(f"文件不存在：{rel}")
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        return _File(target.read_bytes(), target.name, ctype)
+
+    def _workspace_delete(self, adapter_id: str, paths: list) -> dict:
+        proc = self.manager.get(adapter_id)
+        result = self._delete_workspace_paths(proc.workspace, paths)
+        proc.invalidate_workspace_cache()
+        result["usageBytes"] = proc.workspace_usage()
+        return result
+
+    def _composite_workspace_delete(self, skill_id: str, paths: list) -> dict:
+        ws = self._composite_workspace(skill_id)
+        result = self._delete_workspace_paths(ws, paths)
+        result["usageBytes"] = self._dir_size(ws.root)
+        return result
+
+    def _delete_workspace_paths(self, ws: WorkspaceManager, paths: list) -> dict:
+        root = ws.root.resolve()
+        removed: list[str] = []
+        errors: list[str] = []
+
+        for rel in paths:
+            try:
+                target = _safe_workspace_path(root, str(rel))
+            except ManagerError as exc:
+                errors.append(f"{rel}: {exc}")
+                continue
+            if target == root:
+                errors.append("不能删除工作区根目录")
+                continue
+            try:
+                if target.is_dir():
+                    shutil.rmtree(target)
+                elif target.is_file():
+                    target.unlink()
+                else:
+                    continue
+                removed.append(str(rel))
+            except OSError as exc:
+                errors.append(f"{rel}: {exc}")
+
+        return {"removed": removed, "errors": errors}
+
+    def _workspace_upload(self, adapter_id: str, payload: dict) -> dict:
+        """把界面上选择的文件写进工作区：{filename, data_base64, path?}。
+
+        浏览器拿不到用户本机的绝对路径，所以先传一份到工作区，
+        再把相对路径交给 Skill 参数使用。
+        """
+        proc = self.manager.get(adapter_id)
+        result = self._save_upload(proc.workspace, payload)
+        proc.invalidate_workspace_cache()
+        result["usageBytes"] = proc.workspace_usage()
+        return result
+
+    def _composite_workspace_upload(self, skill_id: str, payload: dict) -> dict:
+        ws = self._composite_workspace(skill_id)
+        result = self._save_upload(ws, payload)
+        result["usageBytes"] = self._dir_size(ws.root)
+        return result
+
+    def _save_upload(self, ws: WorkspaceManager, payload: dict) -> dict:
+        ws.ensure()
+        root = ws.root.resolve()
+
+        filename = Path(str(payload.get("filename") or "upload.bin")).name
+        if not filename or filename in (".", ".."):
+            raise ValueError("文件名无效")
+        raw = str(payload.get("data_base64") or "")
+        if not raw:
+            raise ValueError("缺少文件内容")
+
+        limit = self._attachment_limit()
+        if len(raw) * 3 // 4 > limit:
+            raise ValueError(f"文件超过上限 {limit // 1024 // 1024} MB")
+
+        rel_dir = str(payload.get("path") or "").strip("/")
+        target_dir = _safe_workspace_path(root, rel_dir)
+        if target_dir.exists() and not target_dir.is_dir():
+            raise ManagerError(f"不是目录：{rel_dir}")
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        # 重名自动加序号，绝不覆盖用户已有文件
+        dest = target_dir / filename
+        stem, suffix = Path(filename).stem, Path(filename).suffix
+        index = 1
+        while dest.exists():
+            dest = target_dir / f"{stem}-{index}{suffix}"
+            index += 1
+
+        chunk = 4 * 1024 * 1024  # 4MB，且是 4 的倍数
+        try:
+            with dest.open("wb") as fh:
+                for start in range(0, len(raw), chunk):
+                    fh.write(base64.b64decode(raw[start : start + chunk]))
+        except (OSError, ValueError) as exc:
+            raise ManagerError(f"写入失败：{exc}") from exc
+
+        return {
+            "ok": True,
+            "name": dest.name,
+            "path": dest.relative_to(root).as_posix(),
+            # Skill 执行需要绝对路径（同一台机器、可访问任意路径，不依赖 cwd）
+            "absPath": str(dest.resolve()),
+            "size": dest.stat().st_size,
+        }
 
     def _json_body(self, body: bytes) -> dict:
         """解析 JSON 请求体，容忍 UTF-8 BOM（PowerShell 常见）。"""
@@ -318,6 +615,36 @@ class App:
             raise ValueError("body must be an object")
         return data
 
+    def _agent_secret(self) -> str:
+        return identity.load_or_create_secret(self.manager.root)
+
+    def _authorized(self, headers: Any) -> bool:
+        """校验 X-SkillHub-Token 或 Authorization: Bearer。"""
+        if headers is None:
+            return False
+        get = getattr(headers, "get", None)
+        if get is None:
+            return False
+        token = get("X-SkillHub-Token") or ""
+        if not token:
+            auth = get("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                token = auth[7:].strip()
+        return identity.verify(self._agent_secret(), token)
+
+    def _device_info(self) -> dict:
+        info = identity.ensure_identity(self.manager.root)
+        token = identity.agent_token(self._agent_secret())
+        config = platform_config.load(self.manager.root)
+        return {
+            "ok": True,
+            "deviceId": info.get("deviceId"),
+            "licensed": bool(info.get("licensed", True)),
+            "createdAt": info.get("createdAt"),
+            "tokenMasked": identity.mask(token),
+            "requireAgentToken": bool(config.get("requireAgentToken", True)),
+        }
+
     def _system_info(self) -> dict:
         """机器信息 + 资源占用 + 运行中任务。"""
         from .system_info import collect
@@ -326,8 +653,9 @@ class App:
             self.manager.root,
             pid=os.getpid(),
             uptime_seconds=int(time.time() - self.started_at),
-            version="0.1.0",
+            version=__version__,
             tasks=self.manager.task_summary(),
+            platform_info=platform_config.load(self.manager.root),
         )
 
     def _health(self) -> dict:
@@ -344,7 +672,7 @@ class App:
             "ok": True,
             "status": "healthy",
             "service": "skillhub-controller",
-            "version": "0.1.0",
+            "version": __version__,
             "time": time.strftime("%Y-%m-%dT%H:%M:%S+08:00"),
             "uptime_s": int(now - self.started_at),
             "pid": os.getpid(),
@@ -356,8 +684,26 @@ class App:
         }
 
     def _adapter_route(
-        self, method: str, adapter_id: str, action: str | None, body: bytes
+        self, method: str, adapter_id: str, action: str | None, body: bytes, query: str = ""
     ) -> tuple[int, Any]:
+        if method == "GET" and action == "workspace":
+            return 200, self._workspace_list(adapter_id, _query_value(query, "path"))
+
+        if method == "GET" and action == "workspace-file":
+            return 200, self._workspace_file(adapter_id, _query_value(query, "path"))
+
+        if method == "POST" and action == "workspace-delete":
+            payload = self._json_body(body)
+            result = self._workspace_delete(adapter_id, payload.get("paths") or [])
+            return 200, {"ok": not result["errors"], **result}
+
+        if method == "POST" and action == "upload":
+            payload = self._json_body(body)
+            try:
+                return 200, self._workspace_upload(adapter_id, payload)
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+
         if method == "GET" and action is None:
             return 200, {"ok": True, "adapter": self.manager.get(adapter_id).snapshot()}
 
@@ -433,7 +779,10 @@ class App:
         if isinstance(payload.get("skillMap"), dict):
             params["__skill_map__"] = payload["skillMap"]
 
-        return 200, {"ok": True, **self.manager.invoke_composite(skill, params)}
+        # 组合失败也返回 200：任务记录已落盘，前端据 envelope.success 展示错误
+        result = self.manager.invoke_composite(skill, params)
+        envelope = result.get("envelope") or {}
+        return 200, {"ok": bool(envelope.get("success")), **result}
 
     def _invoke(self, skill_id: str, body: bytes) -> tuple[int, Any]:
         try:
@@ -449,6 +798,49 @@ class App:
             return 400, {"ok": False, "error": "params 必须是对象"}
 
         return 200, {"ok": True, **self.manager.invoke(adapter_id, skill_id, params)}
+
+    def _composite_route(
+        self, method: str, skill_id: str, action: str | None, body: bytes, query: str = ""
+    ) -> tuple[int, Any]:
+        """组合 Skill 的工作区接口（没有配额概念，结构与 Adapter 一致）。"""
+        if method == "GET" and action == "workspace":
+            return 200, self._composite_workspace_list(skill_id, _query_value(query, "path"))
+
+        if method == "GET" and action == "workspace-file":
+            return 200, self._composite_workspace_file(skill_id, _query_value(query, "path"))
+
+        if method == "POST" and action == "workspace-delete":
+            payload = self._json_body(body)
+            result = self._composite_workspace_delete(skill_id, payload.get("paths") or [])
+            return 200, {"ok": not result["errors"], **result}
+
+        if method == "POST" and action == "upload":
+            payload = self._json_body(body)
+            try:
+                return 200, self._composite_workspace_upload(skill_id, payload)
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+
+        if method == "POST" and action == "workspace-purge":
+            return 200, self._composite_workspace_purge(skill_id)
+
+        return 404, {"ok": False, "error": f"未知操作：{action or 'workspace'}"}
+
+    def _composite_workspace_purge(self, skill_id: str) -> dict:
+        """删除组合 Skill 时一并清掉它的工作区（不可恢复）。"""
+        ws = self._composite_workspace(skill_id)
+        root = ws.root
+        removed = 0
+        if root.is_dir():
+            removed = sum(1 for p in root.rglob("*") if p.is_file())
+            shutil.rmtree(root, ignore_errors=True)
+
+        # 连同 plugin/_composite/<id> 一起删干净；降级到 data/workspace 时不动上级目录
+        expected = self.manager.plugin_dir / "_composite" / skill_id
+        if root.parent.resolve() == expected.resolve() and expected.is_dir():
+            shutil.rmtree(expected, ignore_errors=True)
+
+        return {"ok": True, "removedFiles": removed, "root": str(root)}
 
     def _static(self) -> tuple[int, Any]:
         index = self.web_dir / "index.html"
@@ -496,11 +888,19 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         length = int(self.headers.get("content-length") or 0)
-        body = self.rfile.read(length) if length else b""
 
-        app: App = self.server.app  # type: ignore[attr-defined]
+        app: App = self.server.app
+        # 早于读取就拒绝超大请求体，避免整个 body 进内存
+        max_mb = int(platform_config.load(app.manager.root).get("attachmentMaxMb", 20))
+        max_body = max_mb * 1024 * 1024 * 4 // 3 + 1024 * 1024
+        if length > max_body:
+            self.close_connection = True
+            self._send(413, {"ok": False, "error": f"请求体过大（附件上限 {max_mb} MB）"})
+            return
+
+        body = self.rfile.read(length) if length else b""  # type: ignore[attr-defined]
         try:
-            status, payload = app.handle(method, self.path, body)
+            status, payload = app.handle(method, self.path, body, self.headers)
         except ManagerError as exc:
             status, payload = 400, {"ok": False, "error": str(exc)}
         except Exception as exc:  # noqa: BLE001
@@ -528,11 +928,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header(
-            "Access-Control-Allow-Headers", "Content-Type, X-SkillHub-Key"
-        )
+        # 只允许本地页面跨域访问（不再使用 *）
+        origin = self.headers.get("Origin") or ""
+        if origin.startswith(
+            ("http://127.0.0.1:", "http://localhost:", "http://[::1]:")
+        ):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, X-SkillHub-Key, X-SkillHub-Token, Authorization",
+            )
         self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
         for key, value in extra_headers:
             self.send_header(key, value)
@@ -543,7 +950,24 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # Windows 上 True 会允许两个进程同时 bind 同一端口（请求随机落到旧进程），
+    # 这正是「改了代码不生效」的根因，必须关掉。
+    allow_reuse_address = False
+
+
+def _query_value(query: str, name: str, default: str = "") -> str:
+    values = parse_qs(query).get(name)
+    return values[0] if values else default
+
+
+def _safe_workspace_path(root: Path, rel: str) -> Path:
+    """把相对路径解析到工作区内，拒绝目录穿越。"""
+    root = root.resolve()
+    cleaned = str(rel or "").replace("\\", "/").lstrip("/")
+    target = (root / cleaned).resolve() if cleaned else root
+    if target != root and root not in target.parents:
+        raise ManagerError("路径不在工作区内")
+    return target
 
 
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8300) -> _Server:

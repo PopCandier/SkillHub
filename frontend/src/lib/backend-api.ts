@@ -69,6 +69,24 @@ export interface RefreshResult {
   syncedAt: string
 }
 
+export interface TaskLogRow {
+  time: string
+  level: 'INFO' | 'WARN' | 'ERROR'
+  source?: string
+  message: string
+}
+
+export interface TaskStepTrace {
+  id: string
+  skillId: string
+  taskId: string
+  status: 'running' | 'success' | 'failed'
+  startedAt?: string
+  finishedAt?: string | null
+  durationMs?: number | null
+  error?: string | null
+}
+
 export interface TaskRecord {
   id: string
   adapterId: string
@@ -82,6 +100,11 @@ export interface TaskRecord {
   error: string | null
   data?: unknown
   source?: string
+  /** 调用窗口内抓到的进程输出（Web direct 接入时为业务错误行） */
+  logs?: TaskLogRow[]
+  /** composite = 组合任务，steps 为各步骤轨迹（子任务按 taskId 关联） */
+  type?: string
+  steps?: TaskStepTrace[]
 }
 
 async function request<T>(
@@ -138,10 +161,56 @@ export interface SystemInfo {
   gpu: { name: string; usagePct: number; memUsedMb: number; memTotalMb: number } | null
   controller: { pid: number; uptimeSeconds: number; version: string; startedAt?: string }
   tasks: { running: number; total: number; failed: number; success: number }
+  platform?: {
+    host: string
+    port: number
+    logLevel: string
+    requestTimeoutSeconds: number
+    idleTimeoutSeconds: number
+    attachmentMaxMb: number
+    previewMaxMb: number
+    taskRetentionDays: number
+    workspaceQuotaMb: number
+    requireAgentToken: boolean
+  }
 }
 
 /** 本机信息 + 资源占用 + 任务概览 */
 export const systemInfo = () => request<SystemInfo>('/system')
+
+/** 保存 config/platform.json（只接受已知字段） */
+export const savePlatformConfig = (patch: Record<string, unknown>) =>
+  request<{ ok: boolean; platform: NonNullable<SystemInfo['platform']> }>('/platform', {
+    method: 'POST',
+    body: JSON.stringify(patch),
+  })
+
+export interface DeviceInfo {
+  ok: boolean
+  deviceId: string
+  licensed: boolean
+  createdAt?: string
+  tokenMasked: string
+  requireAgentToken: boolean
+}
+
+export interface DeviceTokenResult {
+  ok: boolean
+  deviceId: string
+  token: string
+  tokenMasked: string
+  rotatedAt: string
+}
+
+/** 设备身份与授权状态 */
+export const deviceInfo = () => request<DeviceInfo>('/device')
+
+/** 完整 Agent 令牌（用于复制） */
+export const deviceToken = () => request<{ ok: boolean; token: string }>('/device/token')
+
+/** 轮换主密钥：旧令牌立即失效 */
+export const rotateDeviceToken = () =>
+  request<DeviceTokenResult>('/device/rotate', { method: 'POST', body: '{}' })
 
 /** 正在执行的任务 */
 export const runningTasks = () =>
@@ -184,19 +253,96 @@ export const adapterSkillMd = (id: string) =>
     `/adapters/${encodeURIComponent(id)}/skill-md`,
   )
 
-export const adapterLogs = (id: string) =>
-  request<{ ok: boolean; logs: { time: string; channel: string; message: string }[] }>(
-    `/adapters/${encodeURIComponent(id)}/logs`,
-  )
-
 export const invokeSkill = (skillId: string, adapterId: string, params: Record<string, unknown>) =>
   request<{ ok: boolean; envelope: any; task: TaskRecord }>(
     `/skills/${encodeURIComponent(skillId)}/invoke`,
     { method: 'POST', body: JSON.stringify({ adapter_id: adapterId, params }) },
   )
 
-export const listTasks = (limit = 100) =>
-  request<{ ok: boolean; tasks: TaskRecord[] }>(`/tasks?limit=${limit}`)
+export interface WorkspaceItem {
+  name: string
+  path: string
+  dir: boolean
+  size: number
+  mtime: string
+}
+
+export interface WorkspaceListing {
+  ok: boolean
+  root: string
+  path: string
+  parent: string
+  items: WorkspaceItem[]
+  usageBytes: number
+  quotaMb: number
+  defaultQuotaMb: number
+  previewMaxMb: number
+}
+
+/** 工作区归属：Adapter 走 plugin/<id>/workspace，组合走 plugin/composite/<id>/workspace */
+export type WorkspaceTarget = 'adapter' | 'composite'
+
+function workspacePath(kind: WorkspaceTarget, id: string): string {
+  return `${kind === 'composite' ? 'composites' : 'adapters'}/${encodeURIComponent(id)}`
+}
+
+/** 列出某个工作区目录（进入页面时后端会强制重新统计大小） */
+export const workspaceList = (id: string, path = '', kind: WorkspaceTarget = 'adapter') =>
+  request<WorkspaceListing>(
+    `/${workspacePath(kind, id)}/workspace?path=${encodeURIComponent(path)}`,
+  )
+
+/** 删除工作区内的文件或目录 */
+export const workspaceDelete = (id: string, paths: string[], kind: WorkspaceTarget = 'adapter') =>
+  request<{ ok: boolean; removed: string[]; errors: string[]; usageBytes: number }>(
+    `/${workspacePath(kind, id)}/workspace-delete`,
+    { method: 'POST', body: JSON.stringify({ paths }) },
+  )
+
+/** 文件原始地址（预览 / 下载） */
+export const workspaceFileUrl = (id: string, path: string, kind: WorkspaceTarget = 'adapter') =>
+  `/api/backend/${workspacePath(kind, id)}/workspace-file?path=${encodeURIComponent(path)}`
+
+/** 组合 Skill 被删除时清空它的工作区 */
+export const compositeWorkspacePurge = (id: string) =>
+  request<{ ok: boolean; removedFiles: number; root: string }>(
+    `/${workspacePath('composite', id)}/workspace-purge`,
+    { method: 'POST', body: '{}' },
+  )
+
+export interface UploadResult {
+  ok: boolean
+  name: string
+  /** 工作区相对路径，界面显示用 */
+  path: string
+  /** 绝对路径，直接作为 Skill 参数使用 */
+  absPath: string
+  size: number
+  usageBytes: number
+}
+
+/** 把浏览器选中的文件写进工作区，返回工作区相对路径（重名会自动加序号） */
+export const workspaceUpload = (
+  id: string,
+  filename: string,
+  dataBase64: string,
+  path = '',
+  kind: WorkspaceTarget = 'adapter',
+) =>
+  request<UploadResult>(`/${workspacePath(kind, id)}/upload`, {
+    method: 'POST',
+    body: JSON.stringify({ filename, data_base64: dataBase64, path }),
+  })
+
+/** 某一天的任务记录（后端按天一个文件，day 为空取今天） */
+export const listTasks = (day = '') =>
+  request<{ ok: boolean; day: string; count: number; tasks: TaskRecord[] }>(
+    `/tasks?day=${encodeURIComponent(day)}`,
+  )
+
+/** 单个任务：组合步骤可能跨天，按 id 兜底查找 */
+export const taskById = (id: string) =>
+  request<{ ok: boolean; task: TaskRecord }>(`/tasks/${encodeURIComponent(id)}`)
 
 /** 组合 Skill：按 steps 顺序执行（skillMap 用于把画布里的 skill.id 映射成 skill.key） */
 export const invokeComposite = (

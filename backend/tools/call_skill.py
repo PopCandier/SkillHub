@@ -16,13 +16,31 @@ import urllib.request
 from pathlib import Path
 
 BASE = "http://127.0.0.1:8300"
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend" / "src"))
 
 
-def post_json(url: str, payload: dict, timeout: float) -> dict:
+def resolve_token(explicit: str | None = None) -> str:
+    """令牌来源：--token > SKILLHUB_TOKEN > 本机 data/secret.key 派生。"""
+    if explicit:
+        return explicit
+    env = __import__("os").environ.get("SKILLHUB_TOKEN")
+    if env:
+        return env
+    try:
+        from skillhub.controller import identity
+
+        return identity.agent_token(identity.load_or_create_secret(ROOT))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def post_json(url: str, payload: dict, timeout: float, token: str = "") -> dict:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=data, method="POST", headers={"Content-Type": "application/json"}
-    )
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["X-SkillHub-Token"] = token
+    req = urllib.request.Request(url, data=data, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -46,6 +64,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--json", action="store_true", help="输出完整 JSON")
     parser.add_argument("--controller", default=BASE, help="Controller 地址")
+    parser.add_argument("--token", help="Agent 令牌（默认自动读取本机密钥）")
     args = parser.parse_args()
 
     params: dict = {}
@@ -74,7 +93,7 @@ def main() -> int:
 
     url = f"{args.controller}/api/agent/v1/skills/{args.skill}/invoke"
     try:
-        result = post_json(url, payload, args.timeout)
+        result = post_json(url, payload, args.timeout, resolve_token(args.token))
     except Exception as exc:  # noqa: BLE001
         print(f"调用失败：{exc}", file=sys.stderr)
         return 1

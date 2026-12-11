@@ -148,6 +148,52 @@ export interface ScaffoldResult {
   hint?: { ok: boolean; output?: string; error?: string }
 }
 
+/** 导出选中的 Adapter：返回 zip Blob 与建议文件名 */
+export async function exportAdapters(ids: string[]): Promise<{ blob: Blob; filename: string; count: number } | null> {
+  const res = await fetch(`${BASE}/adapters/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.error || `HTTP ${res.status}`)
+  }
+  const blob = await res.blob()
+  const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')
+  return {
+    blob,
+    filename: match?.[1] || 'skillhub-adapters.zip',
+    count: Number(res.headers.get('X-Adapter-Count') || 0),
+  }
+}
+
+export interface ImportedAdapter {
+  id: string
+  originalId: string
+  name: string
+  renamed: boolean
+  files: number
+}
+
+export interface ImportResult {
+  ok: boolean
+  imported: ImportedAdapter[]
+  skipped: { id: string; reason: string }[]
+}
+
+/** 导入 Adapter 包（zip） */
+export async function importAdapters(file: File): Promise<ImportResult> {
+  const res = await fetch(`${BASE}/adapters/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: file,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+  return data as ImportResult
+}
+
 export interface AdapterProfile {
   name?: string
   description?: string

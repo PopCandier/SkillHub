@@ -11,6 +11,7 @@ import {
   RotateCcwIcon,
   SaveIcon,
   SettingsIcon,
+  ShieldCheckIcon,
 } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,7 +26,15 @@ import { useSettingsStore } from '@/stores/settings'
 import type { AppSettings } from '@/types'
 import { clone, cn } from '@/lib/utils'
 import { applyTheme } from '@/lib/theme'
-import { backendHealth } from '@/lib/backend-api'
+import {
+  backendHealth,
+  deviceInfo,
+  deviceToken,
+  rotateDeviceToken,
+  savePlatformConfig,
+  systemInfo,
+  type DeviceInfo,
+} from '@/lib/backend-api'
 import { listAgents, type AgentInfo } from '@/lib/agent-api'
 import { toast } from 'vue-sonner'
 
@@ -35,7 +44,7 @@ const router = useRouter()
 /** 本地草稿：点「保存设置」才写回 store */
 const draft = ref<AppSettings>(clone(settings.settings))
 
-type TabKey = 'basic' | 'connection' | 'defaults' | 'agent' | 'about'
+type TabKey = 'basic' | 'connection' | 'defaults' | 'agent' | 'device' | 'about'
 
 const activeTab = ref<TabKey>('basic')
 
@@ -44,6 +53,7 @@ const navItems: { key: TabKey; label: string; icon: Component }[] = [
   { key: 'connection', label: '连接与目录', icon: PlugZapIcon },
   { key: 'defaults', label: '运行默认值', icon: GaugeIcon },
   { key: 'agent', label: 'Agent 同步', icon: BotIcon },
+  { key: 'device', label: '设备与授权', icon: ShieldCheckIcon },
   { key: 'about', label: '关于', icon: InfoIcon },
 ]
 
@@ -129,6 +139,84 @@ function defaultDir(agent: AgentInfo): string {
   return (dirs.find((d) => d.default) ?? dirs[0])?.path ?? agent.path ?? '—'
 }
 
+/* ─────────────── 平台限制（后端 config/platform.json） ─────────────── */
+
+const platformDraft = ref<{
+  attachmentMaxMb: number
+  previewMaxMb: number
+  taskRetentionDays: number
+  workspaceQuotaMb: number
+} | null>(null)
+const platformSaving = ref(false)
+
+async function loadPlatformSettings() {
+  try {
+    const info = await systemInfo()
+    if (info.platform) {
+      platformDraft.value = {
+        attachmentMaxMb: info.platform.attachmentMaxMb,
+        previewMaxMb: info.platform.previewMaxMb,
+        taskRetentionDays: info.platform.taskRetentionDays,
+        workspaceQuotaMb: info.platform.workspaceQuotaMb,
+      }
+    }
+  } catch {
+    platformDraft.value = null
+  }
+}
+
+async function savePlatformSettings() {
+  if (!platformDraft.value) return
+  platformSaving.value = true
+  try {
+    await savePlatformConfig({ ...platformDraft.value })
+    toast.success('平台限制已保存', { description: '重启 Controller 后完全生效' })
+    await loadPlatformSettings()
+  } catch (e) {
+    toast.error('保存失败', { description: String((e as Error).message || e) })
+  } finally {
+    platformSaving.value = false
+  }
+}
+
+/* ─────────────── 设备与授权 ─────────────── */
+
+const device = ref<DeviceInfo | null>(null)
+const deviceBusy = ref(false)
+const rotateOpen = ref(false)
+
+async function loadDevice() {
+  try {
+    device.value = await deviceInfo()
+  } catch {
+    device.value = null
+  }
+}
+
+async function copyAgentToken() {
+  try {
+    const { token } = await deviceToken()
+    await copyText(token, 'Agent 令牌')
+  } catch (e) {
+    toast.error('读取令牌失败', { description: String((e as Error).message || e) })
+  }
+}
+
+async function rotateToken() {
+  deviceBusy.value = true
+  try {
+    const result = await rotateDeviceToken()
+    await loadDevice()
+    rotateOpen.value = false
+    await copyText(result.token, '新 Agent 令牌')
+    toast.success('令牌已轮换', { description: '已配置的 Agent 需要重新同步' })
+  } catch (e) {
+    toast.error('轮换失败', { description: String((e as Error).message || e) })
+  } finally {
+    deviceBusy.value = false
+  }
+}
+
 /* ─────────────── 保存 / 重置 ─────────────── */
 
 const resetOpen = ref(false)
@@ -176,6 +264,8 @@ function confirmReset() {
 onMounted(() => {
   void refreshHealth()
   void loadAgents()
+  void loadDevice()
+  void loadPlatformSettings()
 })
 </script>
 
@@ -386,6 +476,79 @@ onMounted(() => {
           <div class="mt-4 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             实际值写入 `config/adapters/&lt;id&gt;.json` 的 `limits`，可在 Adapter 详情页查看。
           </div>
+
+          <template v-if="platformDraft">
+            <Separator class="my-5" />
+            <p class="mb-3 text-sm font-medium">平台限制（后端）</p>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="grid gap-1.5">
+                <Label for="attachment-max">附件大小上限（MB）</Label>
+                <Input
+                  id="attachment-max"
+                  type="number"
+                  min="1"
+                  :model-value="platformDraft.attachmentMaxMb"
+                  @update:model-value="
+                    platformDraft && (platformDraft.attachmentMaxMb = Number($event) || 20)
+                  "
+                />
+                <p class="text-xs text-muted-foreground">单次调用里每个附件的最大体积。</p>
+              </div>
+              <div class="grid gap-1.5">
+                <Label for="preview-max">工作区预览上限（MB）</Label>
+                <Input
+                  id="preview-max"
+                  type="number"
+                  min="1"
+                  :model-value="platformDraft.previewMaxMb"
+                  @update:model-value="
+                    platformDraft && (platformDraft.previewMaxMb = Number($event) || 20)
+                  "
+                />
+                <p class="text-xs text-muted-foreground">
+                  超过该大小的文件在预览页只显示下载，不渲染内容。
+                </p>
+              </div>
+              <div class="grid gap-1.5">
+                <Label for="workspace-quota">工作区配额默认值（MB）</Label>
+                <Input
+                  id="workspace-quota"
+                  type="number"
+                  min="0"
+                  :model-value="platformDraft.workspaceQuotaMb"
+                  @update:model-value="
+                    platformDraft && (platformDraft.workspaceQuotaMb = Number($event) || 0)
+                  "
+                />
+                <p class="text-xs text-muted-foreground">
+                  只用于新建 Adapter；已有 Adapter 在详情页单独设置。
+                </p>
+              </div>
+              <div class="grid gap-1.5">
+                <Label for="task-retention">任务记录保留（天）</Label>
+                <Input
+                  id="task-retention"
+                  type="number"
+                  min="1"
+                  :model-value="platformDraft.taskRetentionDays"
+                  @update:model-value="
+                    platformDraft && (platformDraft.taskRetentionDays = Number($event) || 7)
+                  "
+                />
+                <p class="text-xs text-muted-foreground">超过天数的任务日志文件会被自动清理。</p>
+              </div>
+            </div>
+            <Button
+              class="mt-3"
+              variant="outline"
+              size="sm"
+              :disabled="platformSaving"
+              @click="savePlatformSettings"
+            >
+              <SaveIcon />
+              {{ platformSaving ? '保存中…' : '保存平台限制' }}
+            </Button>
+          </template>
         </FormSection>
 
         <!-- Agent 同步 -->
@@ -416,6 +579,64 @@ onMounted(() => {
           </div>
           <p v-else-if="agentsLoading" class="mt-3 text-xs text-muted-foreground">读取中…</p>
           <p v-else class="mt-3 text-xs text-muted-foreground">Controller 离线，无法读取 Agent 列表。</p>
+        </FormSection>
+
+        <!-- 设备与授权 -->
+        <FormSection
+          v-if="activeTab === 'device'"
+          title="设备与授权"
+          description="令牌由本机密钥派生，与这台机器绑定；插件目录里不保存任何密钥。"
+        >
+          <div class="grid gap-5">
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge :variant="device?.licensed ? 'default' : 'outline'">
+                {{ device?.licensed ? '已授权' : '未授权' }}
+              </Badge>
+              <span class="text-xs text-muted-foreground">
+                {{
+                  device?.requireAgentToken
+                    ? 'Agent API 已开启令牌校验（X-SkillHub-Token）'
+                    : 'Agent API 未开启令牌校验（config/platform.json 可改）'
+                }}
+              </span>
+            </div>
+
+            <div class="grid gap-2">
+              <Label>设备码</Label>
+              <div class="flex items-center gap-2">
+                <Input :model-value="device?.deviceId ?? '—'" readonly class="font-mono text-xs" />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  :disabled="!device?.deviceId"
+                  @click="copyText(device?.deviceId ?? '', '设备码')"
+                >
+                  复制
+                </Button>
+              </div>
+              <p class="text-xs text-muted-foreground">
+                由主机名、系统机器 ID 与网卡 MAC 计算；换机器会得到新的设备码。
+              </p>
+            </div>
+
+            <div class="grid gap-2">
+              <Label>Agent 令牌</Label>
+              <div class="flex items-center gap-2">
+                <Input :model-value="device?.tokenMasked ?? '—'" readonly class="font-mono text-xs" />
+                <Button variant="outline" size="sm" @click="copyAgentToken">复制</Button>
+                <Button variant="outline" size="sm" @click="rotateOpen = true">轮换</Button>
+              </div>
+              <p class="text-xs text-muted-foreground">
+                同步 Skill 时会写入 Agent 人设；调用 <code class="font-mono">/api/agent/v1</code>
+                时放在请求头 <code class="font-mono">X-SkillHub-Token</code>。
+              </p>
+            </div>
+
+            <div class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              令牌只在本机有效，用于隔离误调与跨站请求；本机进程仍可读取
+              <code class="font-mono">data/secret.key</code>，它不是沙箱。
+            </div>
+          </div>
         </FormSection>
 
         <!-- 关于 -->
@@ -456,6 +677,15 @@ onMounted(() => {
         </FormSection>
       </div>
     </div>
+
+    <ConfirmDialog
+      v-model="rotateOpen"
+      title="轮换 Agent 令牌？"
+      description="旧令牌会立即失效，所有已配置的 Agent 需要重新同步人设。"
+      confirm-label="轮换"
+      :loading="deviceBusy"
+      @confirm="rotateToken"
+    />
 
     <ConfirmDialog
       v-model="resetOpen"

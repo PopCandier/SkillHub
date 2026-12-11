@@ -497,6 +497,42 @@ python backend/tools/gen_sdk_hint.py --target plugin/<id>
 `,
   },
   {
+    id: 'auth',
+    title: '鉴权',
+    content: `# 鉴权
+
+除 \`/health\` 外，\`/api/agent/v1/*\` 的所有接口都需要本机令牌：
+
+\`\`\`http
+X-SkillHub-Token: sk-xxxxxxxx
+\`\`\`
+
+也支持标准写法：
+
+\`\`\`http
+Authorization: Bearer sk-xxxxxxxx
+\`\`\`
+
+## 令牌从哪来
+
+前端「系统设置 → 设备与授权」可以查看掩码、复制完整令牌或轮换。
+
+- 令牌由本机主密钥（\`data/secret.key\`）派生，**与这台机器绑定**
+- 换机器或轮换密钥后，旧令牌立即失效
+- 同步 Skill 时，令牌会写进 Agent 人设（\`AGENTS.md\` / \`CLAUDE.md\`）
+- CLI \`backend/tools/call_skill.py\` 会���动读取，不需要手填
+
+## 关闭校验（仅调试）
+
+\`\`\`json
+// config/platform.json
+{ "requireAgentToken": false }
+\`\`\`
+
+\`/api/backend/*\`（前端）不校验令牌；\`/api/host/*\` 由本机 Node 服务提供。
+`,
+  },
+  {
     id: 'system',
     title: '系统信息',
     content: `# 系统信息

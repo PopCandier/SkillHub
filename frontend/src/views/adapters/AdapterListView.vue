@@ -5,7 +5,9 @@ import {
   ArchiveIcon,
   BlocksIcon,
   CircleAlertIcon,
+  DownloadIcon,
   EyeIcon,
+  UploadIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PlayIcon,
@@ -17,6 +19,15 @@ import {
 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,6 +46,7 @@ import type { DataColumn } from '@/components/common/types'
 import { useCatalogStore } from '@/stores/catalog'
 import { ADAPTER_STATUS_META, RUNTIME_TYPE_LABEL, type Adapter } from '@/types'
 import { formatFromNow } from '@/lib/utils'
+import { exportAdapters, importAdapters, type ImportResult } from '@/lib/host-api'
 import { toast } from 'vue-sonner'
 
 const router = useRouter()
@@ -43,6 +55,85 @@ const catalog = useCatalogStore()
 const keyword = ref('')
 const filters = ref({ runtimeType: '', environmentId: '', status: '' })
 const refreshing = ref(false)
+
+
+/* ───────────────────── 导出 / 导入 ───────────────────── */
+
+const exportOpen = ref(false)
+const exportIds = ref<string[]>([])
+const exporting = ref(false)
+
+const importInput = ref<HTMLInputElement | null>(null)
+const importing = ref(false)
+const importResult = ref<ImportResult | null>(null)
+const importError = ref('')
+
+function openExport() {
+  exportIds.value = catalog.adapters.map((a) => a.id)
+  exportOpen.value = true
+}
+
+function toggleExport(id: string) {
+  exportIds.value = exportIds.value.includes(id)
+    ? exportIds.value.filter((x) => x !== id)
+    : [...exportIds.value, id]
+}
+
+function toggleAllExport() {
+  exportIds.value =
+    exportIds.value.length === catalog.adapters.length ? [] : catalog.adapters.map((a) => a.id)
+}
+
+async function doExport() {
+  if (!exportIds.value.length) {
+    toast.error('请至少选择一个 Adapter')
+    return
+  }
+  exporting.value = true
+  try {
+    const out = await exportAdapters(exportIds.value)
+    if (!out) throw new Error('导出失败')
+    const url = URL.createObjectURL(out.blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = out.filename
+    link.click()
+    URL.revokeObjectURL(url)
+    exportOpen.value = false
+    toast.success(`已导出 ${out.count} 个 Adapter`, { description: out.filename })
+  } catch (e) {
+    toast.error('导出失败', { description: String((e as Error).message || e) })
+  } finally {
+    exporting.value = false
+  }
+}
+
+function pickImportFile() {
+  importInput.value?.click()
+}
+
+async function onImportFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  importing.value = true
+  importError.value = ''
+  try {
+    importResult.value = await importAdapters(file)
+    await catalog.loadAll()
+    toast.success(`已导入 ${importResult.value.imported.length} 个 Adapter`, {
+      description: importResult.value.imported.some((i) => i.renamed)
+        ? '部分重名已自动加后缀'
+        : undefined,
+    })
+  } catch (e) {
+    importError.value = String((e as Error).message || e)
+    toast.error('导入失败', { description: importError.value })
+  } finally {
+    importing.value = false
+  }
+}
 
 const columns: DataColumn[] = [
   { key: 'name', label: '名称', sortable: true },
@@ -217,6 +308,14 @@ async function doDelete(mode: 'trash' | 'delete') {
         </Badge>
       </template>
       <template #actions>
+        <Button variant="outline" size="sm" :disabled="importing" @click="pickImportFile">
+          <UploadIcon />
+          {{ importing ? '导入中…' : '导入' }}
+        </Button>
+        <Button variant="outline" size="sm" :disabled="!catalog.adapters.length" @click="openExport">
+          <DownloadIcon />
+          导出
+        </Button>
         <Button variant="outline" size="sm" @click="trashOpen = true">
           <ArchiveIcon />
           垃圾站
@@ -374,6 +473,108 @@ async function doDelete(mode: 'trash' | 'delete') {
       @update:open="deleteOpen = $event"
       @trash="doDelete('trash')"
       @delete="doDelete('delete')"
+    />
+
+
+    <!-- 导出 -->
+    <Dialog v-model:open="exportOpen">
+      <DialogContent class="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>导出 Adapter</DialogTitle>
+          <DialogDescription>
+            导出内容包含 adapter.py 与配置（不含密钥、环境绑定与本机路径），可在另一台机器导入。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div class="flex items-center justify-between border-b border-border pb-2 text-xs text-muted-foreground">
+          <label class="flex cursor-pointer items-center gap-2">
+            <Checkbox
+              :model-value="exportIds.length === catalog.adapters.length"
+              @update:model-value="toggleAllExport"
+            />
+            全选（{{ exportIds.length }} / {{ catalog.adapters.length }}）
+          </label>
+          <span>workspace / 日志 / 提示副本不会被导出</span>
+        </div>
+
+        <div class="max-h-72 divide-y divide-border overflow-y-auto">
+          <label
+            v-for="a in catalog.adapters"
+            :key="a.id"
+            class="flex cursor-pointer items-center gap-2 py-2"
+          >
+            <Checkbox
+              :model-value="exportIds.includes(a.id)"
+              @update:model-value="toggleExport(a.id)"
+            />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-sm">{{ a.name }}</span>
+              <span class="block truncate font-mono text-[11px] text-muted-foreground">
+                {{ a.id }} · {{ catalog.skillsOfAdapter(a.id).length }} 个 Skill
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <DialogFooter class="gap-2">
+          <Button variant="outline" size="sm" @click="exportOpen = false">取消</Button>
+          <Button size="sm" :disabled="exporting || !exportIds.length" @click="doExport">
+            <DownloadIcon />
+            {{ exporting ? '导出中…' : `导出 ${exportIds.length} 个` }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- 导入结果 -->
+    <Dialog :open="Boolean(importResult)" @update:open="(v: boolean) => !v && (importResult = null)">
+      <DialogContent class="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>导入结果</DialogTitle>
+          <DialogDescription>
+            重名的 Adapter 已自动加后缀，导入后为「待接入」状态，需要手动绑定 Environment 并启动。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div class="max-h-72 divide-y divide-border overflow-y-auto">
+          <div v-for="item in importResult?.imported" :key="item.id" class="flex items-center gap-2 py-2">
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-sm">{{ item.name }}</span>
+              <span class="block truncate font-mono text-[11px] text-muted-foreground">
+                {{ item.originalId }}
+                <template v-if="item.renamed"> → {{ item.id }}（重名改名）</template>
+                · {{ item.files }} 个文件
+              </span>
+            </span>
+            <Badge v-if="item.renamed" variant="outline" class="text-[10px]">已改名</Badge>
+          </div>
+          <p
+            v-if="importResult?.imported.length === 0"
+            class="py-4 text-center text-xs text-muted-foreground"
+          >
+            压缩包里没有可导入的 Adapter
+          </p>
+        </div>
+
+        <p
+          v-if="importResult?.skipped.length"
+          class="text-xs text-amber-600 dark:text-amber-400"
+        >
+          跳过 {{ importResult.skipped.length }} 项：{{ importResult.skipped.map((s) => s.id).join('、') }}
+        </p>
+
+        <DialogFooter>
+          <Button size="sm" @click="importResult = null">知道了</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <input
+      ref="importInput"
+      type="file"
+      accept=".zip,application/zip"
+      class="hidden"
+      @change="onImportFile"
     />
 
     <AdapterTrashSheet :open="trashOpen" @update:open="trashOpen = $event" />

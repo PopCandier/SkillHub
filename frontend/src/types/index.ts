@@ -183,6 +183,8 @@ export interface Skill {
   steps?: CompositeStep[]
   /** 仅组合 Skill 有值：返回字段 → 来源绑定 */
   returns?: CompositeReturnField[]
+  /** 仅组合 Skill 有值：画布布局（开始/结束节点与步骤节点坐标），编辑时还原 */
+  flowPositions?: CompositeFlowPositions | FlowPosition[]
   createdAt: string
   updatedAt: string
 }
@@ -217,10 +219,22 @@ export interface CompositeReturnField {
   derived?: boolean
 }
 
+export interface FlowPosition {
+  x: number
+  y: number
+}
+
+/** 画布布局：开始/结束节点 + 各步骤节点（与 steps 顺序一一对应） */
+export interface CompositeFlowPositions {
+  input?: FlowPosition
+  return?: FlowPosition
+  steps?: FlowPosition[]
+}
+
 /* ───────────────────────── Task ───────────────────────── */
 
 export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled'
-export type TaskType = 'skill_call' | 'adapter_start' | 'adapter_stop' | 'health_check'
+export type TaskType = 'skill_call' | 'composite' | 'adapter_start' | 'adapter_stop' | 'health_check'
 
 export interface TaskLogEntry {
   time: string
@@ -232,6 +246,20 @@ export interface TaskTimelineEntry {
   time: string
   title: string
   status: TaskStatus
+}
+
+/** 组合任务里的单步轨迹：只记链路，日志留在对应子任务里，按 taskId 关联 */
+export interface TaskStepTrace {
+  id: string
+  /** 单点 Skill 的 key */
+  skillId: string
+  /** 该步骤产生的子任务 id（没有跑起来时为空） */
+  taskId: string
+  status: TaskStatus
+  startedAt?: string
+  finishedAt?: string | null
+  durationMs?: number | null
+  error?: string | null
 }
 
 export interface Task {
@@ -249,6 +277,8 @@ export interface Task {
   error?: string
   logs: TaskLogEntry[]
   timeline: TaskTimelineEntry[]
+  /** 仅组合任务有值：按顺序的步骤轨迹 */
+  steps?: TaskStepTrace[]
 }
 
 /* ───────────────────────── Settings ───────────────────────── */
@@ -333,6 +363,7 @@ export const RUNTIME_TYPE_LABEL: Record<RuntimeType, string> = {
 
 export const TASK_TYPE_LABEL: Record<TaskType, string> = {
   skill_call: 'Skill 调用',
+  composite: '组合任务',
   adapter_start: 'Adapter 启动',
   adapter_stop: 'Adapter 停止',
   health_check: '健康检查',

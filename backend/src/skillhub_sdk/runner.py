@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hmac
 import importlib.util
 import json
 import logging
@@ -27,6 +28,18 @@ from typing import Any
 
 from .base import BaseAdapter
 from .decorators import FunctionAdapter, collect
+# Controller 启动时通过环境变量注入；手动运行时为空（不校验，方便调试）
+ADAPTER_TOKEN = os.environ.get("SKILLHUB_ADAPTER_TOKEN", "")
+
+
+def _authorized(headers: dict[str, str]) -> bool:
+    """校验 X-SkillHub-Token；未配置令牌时放行。"""
+    if not ADAPTER_TOKEN:
+        return True
+    provided = headers.get("x-skillhub-token") or ""
+    return hmac.compare_digest(provided, ADAPTER_TOKEN)
+
+
 from .protocol import (
     Codes,
     SkillError,
@@ -92,7 +105,13 @@ class AdapterServer:
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            method, target, body = await asyncio.wait_for(self._read_request(reader), timeout=15)
+            method, target, body, headers = await asyncio.wait_for(
+                self._read_request(reader), timeout=15
+            )
+            if not _authorized(headers):
+                await self._send(writer, 401, {"ok": False, "error": "未授权（401）"})
+                self._last_activity = time.monotonic()
+                return
             status, payload = await self.dispatch(method, target, body)
         except asyncio.IncompleteReadError:
             return
@@ -102,7 +121,9 @@ class AdapterServer:
         await self._send(writer, status, payload)
         self._last_activity = time.monotonic()
 
-    async def _read_request(self, reader: asyncio.StreamReader) -> tuple[str, str, bytes]:
+    async def _read_request(
+        self, reader: asyncio.StreamReader
+    ) -> tuple[str, str, bytes, dict[str, str]]:
         raw = await reader.readuntil(b"\r\n\r\n")
         head = raw.decode("latin-1")
         lines = head.split("\r\n")
@@ -125,7 +146,7 @@ class AdapterServer:
         if length < 0 or length > MAX_BODY:
             raise ValueError("body too large")
         body = await reader.readexactly(length) if length else b""
-        return method, target, body
+        return method, target, body, headers
 
     async def _send(self, writer: asyncio.StreamWriter, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -306,13 +327,15 @@ class AdapterServer:
                 {"code": Codes.EXECUTION_TIMEOUT, "message": "执行超时", "details": None, "retryable": True},
                 self._ms(started),
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             log.exception("execute 异常 skill=%s request_id=%s", skill_id, request_id)
+            # 把真实异常写进响应：任务记录要能直接看到原因，而不是让人去翻日志
+            detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             return fail(
                 request_id,
                 self.adapter.id,
                 skill_id,
-                {"code": Codes.EXECUTION_FAILED, "message": "执行失败，详情见 adapter 日志", "details": None, "retryable": False},
+                {"code": Codes.EXECUTION_FAILED, "message": f"执行失败：{detail}", "details": None, "retryable": False},
                 self._ms(started),
             )
 

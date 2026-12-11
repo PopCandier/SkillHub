@@ -309,6 +309,9 @@ class AgentSync:
     def _build_persona(self, skills: list[dict]) -> str:
         """生成人设文本（系统提示词）：能力清单 + 硬性调用规则。"""
         port = self.controller_port
+        from .identity import agent_token, load_or_create_secret
+
+        token = agent_token(load_or_create_secret(self.manager.root))
         capability_lines = [
             f"- `{s['id']}`（{s['name']}）：{s.get('description') or '（无说明）'}"
             for s in skills
@@ -336,6 +339,7 @@ class AgentSync:
             "",
             f"- `POST http://127.0.0.1:{port}/api/agent/v1/skills/<skill_id>/invoke`",
             '  请求体：`{"params": {...}}`',
+            f"- 所有请求都要带请求头：`X-SkillHub-Token: {token}`",
             "- 图片/文件用 `attachments` 传 base64（无需先拷贝到工作区）：",
             '  `{"params": {}, "attachments": [{"param": "image_path", '
             '"filename": "a.png", "data_base64": "..."}]}`',

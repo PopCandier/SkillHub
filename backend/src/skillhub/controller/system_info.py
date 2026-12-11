@@ -174,6 +174,7 @@ def collect(
     uptime_seconds: int,
     version: str,
     tasks: dict[str, Any] | None = None,
+    platform_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """采集系统信息 + Controller 状态 + 任务数。"""
     disk = shutil.disk_usage(str(root))
@@ -215,4 +216,5 @@ def collect(
             ),
         },
         "tasks": tasks or {},
+        "platform": platform_info or {},
     }

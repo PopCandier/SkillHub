@@ -7,12 +7,17 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from .manager import Manager, ManagerError
 
 INPUT_PREFIX = "$input."
 STEP_PREFIX = "$steps."
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 class BindingError(ManagerError):
@@ -59,11 +64,15 @@ def run_composite(
     params: dict,
     request_id: str,
     skill_map: dict[str, str] | None = None,
+    trace: list[dict] | None = None,
 ) -> dict:
     """执行组合 Skill，返回映射后的 data；任一步失败即整体失败。
 
     skill_map：前端 skill.id → skill.key 的映射（画布里存的是前端 id）。
+    trace：逐步追加的轨迹（步骤 id / skill / 子任务 id / 状态 / 耗时），
+    失败时也会保留已完成的部分，供组合任务记录使用。
     """
+    trace = trace if trace is not None else []
     inputs = dict(params or {})
     # 补默认值：组合 skill 的参数定义里有 defaultValue 的，inputs 没传就补上
     for p in (skill.get("parameters") or []):
@@ -88,30 +97,55 @@ def run_composite(
         else:
             step_adapter_id = ""
             skill_key = skill_map.get(raw_skill, raw_skill)
+
+        entry: dict = {
+            "id": step_id,
+            "skillId": skill_key or raw_skill,
+            "taskId": "",
+            "status": "running",
+            "startedAt": _now(),
+            "finishedAt": None,
+            "durationMs": None,
+            "error": None,
+        }
+        trace.append(entry)
+
+        def fail(message: str, error: Exception | None = None) -> None:
+            entry["status"] = "failed"
+            entry["finishedAt"] = _now()
+            entry["error"] = message
+            if error is not None:
+                raise ManagerError(message) from error
+            raise ManagerError(message)
+
         if not skill_key:
-            raise ManagerError(f"第 {idx + 1} 步没有指定 Skill")
+            fail(f"第 {idx + 1} 步没有指定 Skill")
 
         adapter_id = step_adapter_id or manager.adapter_for_skill(skill_key)
         if not adapter_id:
-            raise ManagerError(
-                f"第 {idx + 1} 步的 Skill {skill_key} 没有对应的 Adapter（请先刷新插件实现）"
-            )
+            fail(f"第 {idx + 1} 步的 Skill {skill_key} 没有对应的 Adapter（请先刷新插件实现）")
 
         bound: dict[str, Any] = {}
         for name, expr in (step.get("bindings") or {}).items():
             try:
                 bound[name] = resolve_binding(parse_binding(expr), inputs, step_outputs)
             except BindingError as exc:
-                raise ManagerError(f"第 {idx + 1} 步（{skill_key}）参数 {name} 绑定失败：{exc}") from exc
+                fail(f"第 {idx + 1} 步（{skill_key}）参数 {name} 绑定失败：{exc}", exc)
 
         result = manager.invoke(adapter_id, skill_key, bound)
+        child = result.get("task") or {}
+        entry["taskId"] = str(child.get("id") or "")
+        entry["durationMs"] = child.get("durationMs")
+        entry["finishedAt"] = child.get("finishedAt")
+
         envelope = result.get("envelope") or {}
         if not envelope.get("success"):
             error = envelope.get("error") or {}
-            raise ManagerError(
+            fail(
                 f"第 {idx + 1} 步（{skill_key}）执行失败：{error.get('code')} {error.get('message') or ''}".strip()
             )
 
+        entry["status"] = "success"
         data = envelope.get("data")
         step_outputs[step_id] = data if isinstance(data, dict) else {}
         inputs.update(step_outputs[step_id])

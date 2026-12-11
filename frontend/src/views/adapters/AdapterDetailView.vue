@@ -1,12 +1,10 @@
 <script setup lang="ts">
-/** Adapter 详情：概览 / Skills / 运行配置 / 日志 四个页签，全部读写 catalog store */
+/** Adapter 详情：概览 / 启动配置 / Skills / 运行配置 / 工作区 五个页签，全部读写 catalog store */
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   BoxesIcon,
   BlocksIcon,
-  CopyIcon,
-  EraserIcon,
   FolderOpenIcon,
   KeyRoundIcon,
   PackagePlusIcon,
@@ -15,7 +13,6 @@ import {
   PlugZapIcon,
   RefreshCwIcon,
   ScrollTextIcon,
-  SearchIcon,
   SparklesIcon,
   SquareIcon,
   Trash2Icon,
@@ -38,6 +35,7 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import PageHeader from '@/components/common/PageHeader.vue'
+import WorkspaceBrowser from '@/components/common/WorkspaceBrowser.vue'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import ResourceCard from '@/components/common/ResourceCard.vue'
 import DataTable from '@/components/common/DataTable.vue'
@@ -54,7 +52,7 @@ import {
   RUNTIME_TYPE_LABEL,
   type Runtime,
 } from '@/types'
-import { copyText, formatDateTime } from '@/lib/utils'
+import { formatDateTime } from '@/lib/utils'
 import { openFolder, scaffoldPlugin } from '@/lib/host-api'
 import { refreshAdapter, type SkillDiff } from '@/lib/backend-api'
 import { toast } from 'vue-sonner'
@@ -287,77 +285,6 @@ const configTitle = computed(() =>
   runtime.value ? `运行配置 · ${RUNTIME_TYPE_LABEL[runtime.value.type]}` : '运行配置',
 )
 
-/* ───────────────────────── 日志（由任务派生的 Mock 数据） ───────────────────────── */
-
-interface LogRow {
-  id: string
-  time: string
-  level: 'INFO' | 'WARN' | 'ERROR'
-  message: string
-}
-
-const adapterTasks = computed(() => (adapter.value ? catalog.tasksOfAdapter(adapter.value.id) : []))
-
-const logRows = computed<LogRow[]>(() =>
-  adapterTasks.value
-    .flatMap((t) =>
-      t.logs.map((l, i) => ({
-        id: `${t.id}-${i}`,
-        time: l.time,
-        level: l.level,
-        message: l.message,
-      })),
-    )
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime()),
-)
-
-const logKeyword = ref('')
-const logLevel = ref('')
-const logsCleared = ref(false)
-
-const logLevelOptions = [
-  { label: '全部级别', value: '' },
-  { label: 'INFO', value: 'INFO' },
-  { label: 'WARN', value: 'WARN' },
-  { label: 'ERROR', value: 'ERROR' },
-]
-
-const filteredLogs = computed(() => {
-  if (logsCleared.value) return []
-  const kw = logKeyword.value.trim().toLowerCase()
-  return logRows.value.filter((row) => {
-    if (logLevel.value && row.level !== logLevel.value) return false
-    if (kw && !row.message.toLowerCase().includes(kw)) return false
-    return true
-  })
-})
-
-function levelClass(level: LogRow['level']) {
-  if (level === 'ERROR') return 'text-status-error'
-  if (level === 'WARN') return 'text-status-warning'
-  return 'text-muted-foreground'
-}
-
-async function copyLogs() {
-  if (!filteredLogs.value.length) {
-    toast.error('没有可复制的日志')
-    return
-  }
-  const text = filteredLogs.value
-    .map((r) => `${formatDateTime(r.time)} [${r.level}] ${r.message}`)
-    .join('\n')
-  const ok = await copyText(text)
-  if (ok) toast.success('日志已复制', { description: `共 ${filteredLogs.value.length} 行` })
-  else toast.error('复制失败', { description: '当前浏览器不允许访问剪贴板' })
-}
-
-function toggleClear() {
-  logsCleared.value = !logsCleared.value
-  toast.success(logsCleared.value ? '已清空日志显示' : '已恢复日志显示', {
-    description: '仅影响当前页面显示，不会删除任务记录',
-  })
-}
-
 /* ───────────────────────── 操作：启动 / 停止 / 删除 ───────────────────────── */
 
 async function toggleRun() {
@@ -536,6 +463,16 @@ async function openPluginDir() {
   else toast.error('打开失败', { description: 'Host API 未连接，或该目录不存在' })
 }
 
+/** 进程输出落在 plugin/<id>/logs/adapter.log，界面不再做日志页签 */
+async function openLogsDir() {
+  const a = adapter.value
+  if (!a) return
+  const target = `${a.projectPath || `plugin/${a.name}`}/logs`
+  const res = await openFolder(target)
+  if (res?.ok) toast.success('已打开日志目录', { description: target })
+  else toast.error('打开失败', { description: 'Host API 未连接，或还没有日志文件' })
+}
+
 /** 补齐 plugin/<名称>/ 骨架（已存在的文件不会覆盖） */
 async function ensureScaffold() {
   const a = adapter.value
@@ -629,7 +566,7 @@ async function ensureScaffold() {
           <TabsTrigger value="startup">启动配置</TabsTrigger>
           <TabsTrigger value="skills">Skills</TabsTrigger>
           <TabsTrigger value="config">运行配置</TabsTrigger>
-          <TabsTrigger value="logs">日志</TabsTrigger>
+          <TabsTrigger value="workspace">工作区</TabsTrigger>
         </TabsList>
 
         <!-- 概览 -->
@@ -701,6 +638,14 @@ async function ensureScaffold() {
                   title="提供的 Skill"
                   :description="`${skills.length} 个 Skill · 点击查看 Skills 页签`"
                   :icon="SparklesIcon"
+                />
+              </div>
+
+              <div class="cursor-pointer" @click="openLogsDir">
+                <ResourceCard
+                  title="运行日志"
+                  description="进程输出写在 plugin/<id>/logs/，点击打开目录"
+                  :icon="ScrollTextIcon"
                 />
               </div>
             </div>
@@ -851,73 +796,9 @@ async function ensureScaffold() {
           </Card>
         </TabsContent>
 
-        <!-- 日志 -->
-        <TabsContent value="logs" class="mt-3">
-          <Card>
-            <CardHeader class="flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <CardTitle>运行日志</CardTitle>
-                <CardDescription>由该 Adapter 关联任务的日志条目派生</CardDescription>
-              </div>
-              <div class="flex shrink-0 items-center gap-2">
-                <Badge variant="outline" class="text-[10px]">Mock 数据</Badge>
-                <Button variant="ghost" size="sm" @click="copyLogs">
-                  <CopyIcon />
-                  复制全部
-                </Button>
-                <Button variant="ghost" size="sm" @click="toggleClear">
-                  <EraserIcon />
-                  {{ logsCleared ? '恢复显示' : '清空显示' }}
-                </Button>
-              </div>
-            </CardHeader>
-
-            <CardContent class="flex flex-col gap-3">
-              <div class="flex flex-wrap items-center gap-2">
-                <div class="relative min-w-0 flex-1">
-                  <SearchIcon class="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input v-model="logKeyword" class="h-8 pl-7" placeholder="搜索日志内容…" />
-                </div>
-                <SelectField
-                  v-model="logLevel"
-                  :options="logLevelOptions"
-                  placeholder="全部级别"
-                  class="w-32"
-                />
-              </div>
-
-              <div v-if="filteredLogs.length" class="overflow-hidden rounded-lg border border-border">
-                <div class="max-h-96 divide-y divide-border overflow-y-auto">
-                  <div
-                    v-for="row in filteredLogs"
-                    :key="row.id"
-                    class="flex items-start gap-2 px-3 py-1.5"
-                  >
-                    <span class="w-28 shrink-0 font-mono text-xs text-muted-foreground">
-                      {{ formatDateTime(row.time) }}
-                    </span>
-                    <Badge variant="outline" :class="['w-14 shrink-0 justify-center', levelClass(row.level)]">
-                      {{ row.level }}
-                    </Badge>
-                    <span class="min-w-0 flex-1 break-all font-mono text-xs">{{ row.message }}</span>
-                  </div>
-                </div>
-              </div>
-
-              <EmptyState
-                v-else
-                :icon="ScrollTextIcon"
-                :title="logsCleared ? '日志显示已清空' : '没有匹配的日志'"
-                :description="
-                  logsCleared
-                    ? '当前页面已隐藏日志内容，任务记录未受影响。'
-                    : '调整关键字或级别筛选后重试。'
-                "
-                :action-label="logsCleared ? '恢复显示' : undefined"
-                @action="toggleClear"
-              />
-            </CardContent>
-          </Card>
+        <!-- 工作区 -->
+        <TabsContent value="workspace" class="mt-3">
+          <WorkspaceBrowser :id="adapter.id" />
         </TabsContent>
       </Tabs>
 
