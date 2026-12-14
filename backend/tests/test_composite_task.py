@@ -103,7 +103,9 @@ class CompositeTaskTest(unittest.TestCase):
             def adapter_for_skill(self, key: str) -> str:
                 return "adp_stub"
 
-            def invoke(self, adapter_id: str, skill_key: str, bound: dict) -> dict:
+            def invoke(
+                self, adapter_id: str, skill_key: str, bound: dict, ctx: dict | None = None
+            ) -> dict:
                 return {
                     "task": {
                         "id": f"req_{skill_key}",

@@ -65,9 +65,10 @@ const html = computed(() => renderMarkdown(props.source))
   position: relative;
   margin: 0.9em 0;
   padding: 1.6rem 1rem 1rem;
+  border: 1px solid var(--border, #e5e7eb);
   border-radius: 8px;
-  background: #1e1e2e;
-  color: #e4e4ef;
+  background: var(--muted, #f6f7f9);
+  color: var(--foreground, #111);
   overflow-x: auto;
   font-size: 0.8rem;
   line-height: 1.6;
@@ -87,8 +88,23 @@ const html = computed(() => renderMarkdown(props.source))
   font-size: 0.65rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: #9aa0b5;
+  color: var(--muted-foreground, #6b7280);
 }
+/* 语法高亮（与 index.css 同一套配色） */
+.md-body :deep(.tok-kw) { color: oklch(0.52 0.19 300); }
+.md-body :deep(.tok-str) { color: oklch(0.53 0.13 145); }
+.md-body :deep(.tok-com) { color: oklch(0.62 0.01 260); font-style: italic; }
+.md-body :deep(.tok-num) { color: oklch(0.55 0.15 55); }
+.md-body :deep(.tok-fn) { color: oklch(0.52 0.17 255); }
+.md-body :deep(.tok-var) { color: oklch(0.55 0.18 25); }
+.md-body :deep(.tok-key) { color: oklch(0.45 0.06 240); }
+.dark .md-body :deep(.tok-kw) { color: oklch(0.78 0.14 305); }
+.dark .md-body :deep(.tok-str) { color: oklch(0.8 0.12 145); }
+.dark .md-body :deep(.tok-com) { color: oklch(0.6 0.01 260); }
+.dark .md-body :deep(.tok-num) { color: oklch(0.82 0.13 70); }
+.dark .md-body :deep(.tok-fn) { color: oklch(0.78 0.12 250); }
+.dark .md-body :deep(.tok-var) { color: oklch(0.8 0.12 25); }
+.dark .md-body :deep(.tok-key) { color: oklch(0.82 0.05 240); }
 .md-body :deep(.md-table-wrap) {
   margin: 0.9em 0;
   overflow-x: auto;

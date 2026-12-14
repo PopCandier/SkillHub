@@ -170,7 +170,7 @@ async function savePlatformSettings() {
   platformSaving.value = true
   try {
     await savePlatformConfig({ ...platformDraft.value })
-    toast.success('平台限制已保存', { description: '重启 Controller 后完全生效' })
+    toast.success('平台限制已保存', { description: '即时生效，无需重启 Controller' })
     await loadPlatformSettings()
   } catch (e) {
     toast.error('保存失败', { description: String((e as Error).message || e) })
@@ -548,6 +548,10 @@ onMounted(() => {
               <SaveIcon />
               {{ platformSaving ? '保存中…' : '保存平台限制' }}
             </Button>
+            <p class="mt-2 text-xs text-muted-foreground">
+              保存后立即生效，无需重启 Controller。工作区配额是新建 Adapter 时的默认值，
+              已有 Adapter 在各自详情页单独设置；保留天数从下一次清理起生效。
+            </p>
           </template>
         </FormSection>
 

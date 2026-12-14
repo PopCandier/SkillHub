@@ -130,6 +130,8 @@ function metaToSkill(adapter: Adapter, meta: Record<string, any>): Skill {
       queueEnabled: meta.execution?.queue_enabled !== false,
     },
     examples: (meta.examples || []) as Skill['examples'],
+    // 该 skill 已实现的生命周期回调（由 adapter 运行时上报）
+    lifecycle: Array.isArray(meta.callbacks) ? meta.callbacks : [],
     createdAt: adapter.createdAt,
     updatedAt: adapter.updatedAt,
   }
@@ -138,7 +140,16 @@ function metaToSkill(adapter: Adapter, meta: Record<string, any>): Skill {
 function recordToTask(record: TaskRecord): Task {
   const isComposite = record.type === 'composite' || (record.steps?.length ?? 0) > 0
   const success = record.status === 'success'
-  const status: TaskStatus = success ? 'success' : 'failed'
+  const status: TaskStatus =
+    record.status === 'pending'
+      ? 'pending'
+      : record.status === 'running'
+        ? 'running'
+        : record.status === 'cancelled'
+          ? 'cancelled'
+          : success
+            ? 'success'
+            : 'failed'
   const startedAt = record.createdAt
   const finishedAt = record.finishedAt ?? record.createdAt
   const duration = record.durationMs ?? record.elapsedMs ?? 0
@@ -148,7 +159,16 @@ function recordToTask(record: TaskRecord): Task {
         id: step.id,
         skillId: step.skillId,
         taskId: step.taskId,
-        status: step.status === 'running' ? 'running' : step.status === 'success' ? 'success' : 'failed',
+        status:
+          step.status === 'pending'
+            ? 'pending'
+            : step.status === 'running'
+              ? 'running'
+              : step.status === 'cancelled'
+                ? 'cancelled'
+                : step.status === 'success'
+                  ? 'success'
+                  : 'failed',
         startedAt: step.startedAt,
         finishedAt: step.finishedAt ?? null,
         durationMs: step.durationMs ?? null,
@@ -235,6 +255,9 @@ function recordToTask(record: TaskRecord): Task {
     logs,
     timeline,
     steps,
+    async: record.async ?? false,
+    queueMs: record.queueMs ?? null,
+    interrupted: record.interrupted ?? false,
   }
 }
 

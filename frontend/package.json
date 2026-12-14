@@ -12,6 +12,7 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "start": "node server/index.mjs",
+    "e2e": "node e2e/smoke.mjs",
     "sync:shadcn": "node scripts/sync-shadcn-vue.mjs"
   },
   "dependencies": {
@@ -38,6 +39,7 @@
     "@vitejs/plugin-vue": "^6",
     "@vue/test-utils": "^2.6.0",
     "happy-dom": "^21.0.4",
+    "puppeteer-core": "^25.19.0",
     "tailwindcss": "^4",
     "typescript": "~6.0.2",
     "vite": "^8",

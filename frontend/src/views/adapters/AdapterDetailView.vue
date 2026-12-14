@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Adapter 详情：概览 / 启动配置 / Skills / 运行配置 / 工作区 五个页签，全部读写 catalog store */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   BoxesIcon,
@@ -53,7 +53,7 @@ import {
   type Runtime,
 } from '@/types'
 import { formatDateTime } from '@/lib/utils'
-import { openFolder, scaffoldPlugin } from '@/lib/host-api'
+import { listConfig, openFolder, scaffoldPlugin, writeConfig } from '@/lib/host-api'
 import { refreshAdapter, type SkillDiff } from '@/lib/backend-api'
 import { toast } from 'vue-sonner'
 
@@ -280,6 +280,47 @@ const envVars = computed(() => {
   if (r.type === 'external_api' || r.type === 'embedded') return []
   return r.config.envVars ?? []
 })
+
+/* ───────────────────────── 并发上限（平台队列容量） ───────────────────────── */
+
+const concurrencyInput = ref(1)
+const savingConcurrency = ref(false)
+
+watch(
+  () => adapter.value?.limits?.max_concurrency,
+  (value) => {
+    concurrencyInput.value = Number(value ?? 1) || 1
+  },
+  { immediate: true },
+)
+
+async function saveConcurrency() {
+  const a = adapter.value
+  if (!a) return
+  const limit = Math.max(1, Math.round(Number(concurrencyInput.value) || 1))
+  savingConcurrency.value = true
+  try {
+    const records = (await listConfig<Record<string, unknown>>('adapters')) ?? []
+    const record = records.find((r) => String(r.id) === a.id)
+    if (!record) {
+      toast.error('未找到 Adapter 配置')
+      return
+    }
+    const limits = { ...((record.limits as Record<string, number>) ?? {}) }
+    limits.max_concurrency = limit
+    const saved = await writeConfig('adapters', a.id, { ...record, limits })
+    if (!saved) {
+      toast.error('保存失败', { description: 'Host API 未连接' })
+      return
+    }
+    toast.success('并发上限已保存', { description: `重启 Adapter 后生效（当前 ${limit}）` })
+    await catalog.loadAll()
+  } catch (e) {
+    toast.error('保存失败', { description: String((e as Error).message || e) })
+  } finally {
+    savingConcurrency.value = false
+  }
+}
 
 const configTitle = computed(() =>
   runtime.value ? `运行配置 · ${RUNTIME_TYPE_LABEL[runtime.value.type]}` : '运行配置',
@@ -773,6 +814,31 @@ async function ensureScaffold() {
                   class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
                 >
                   外联连接：平台只连接不托管进程
+                </div>
+
+                <!-- 并发上限：平台队列容量，与 adapter 进程的 --max-concurrency 一致 -->
+                <div class="rounded-lg border border-border p-3">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-sm font-medium">并发上限</span>
+                    <Input
+                      v-model.number="concurrencyInput"
+                      type="number"
+                      min="1"
+                      class="h-8 w-24"
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      :disabled="savingConcurrency"
+                      @click="saveConcurrency"
+                    >
+                      {{ savingConcurrency ? '保存中…' : '保存' }}
+                    </Button>
+                  </div>
+                  <p class="mt-1.5 text-xs text-muted-foreground">
+                    该 Adapter 同时执行的请求数，其余按顺序排队。<b>重启 Adapter 后生效</b>，
+                    正在执行的任务不受影响。
+                  </p>
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">

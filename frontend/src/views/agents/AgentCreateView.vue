@@ -147,11 +147,11 @@ function onPickDir(e: Event) {
           </p>
           <div class="rounded-lg bg-muted p-3">
             <p class="text-xs font-medium text-muted-foreground">Python 示例</p>
-            <pre class="mt-1 overflow-x-auto rounded bg-foreground/95 p-3 font-mono text-xs text-background">{{ httpExample }}</pre>
+            <pre class="mt-1 overflow-x-auto rounded border border-border bg-muted p-3 font-mono text-xs text-foreground">{{ httpExample }}</pre>
           </div>
           <div class="rounded-lg bg-muted p-3">
             <p class="text-xs font-medium text-muted-foreground">接入说明（MD）</p>
-            <pre class="mt-1 overflow-x-auto rounded bg-foreground/95 p-3 font-mono text-xs text-background">{{ httpMdExample }}</pre>
+            <pre class="mt-1 overflow-x-auto rounded border border-border bg-muted p-3 font-mono text-xs text-foreground">{{ httpMdExample }}</pre>
           </div>
         </div>
       </div>

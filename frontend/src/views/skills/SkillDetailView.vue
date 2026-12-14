@@ -57,6 +57,8 @@ import { buildSkillMd } from '@/lib/skillMd'
 import { renderMarkdown } from '@/lib/markdown'
 import { copyText, downloadText, fileToBase64, formatDateTime, formatDuration, prettyJson, uid } from '@/lib/utils'
 import { invokeComposite, invokeSkill, workspaceUpload, compositeWorkspacePurge } from '@/lib/backend-api'
+import { taskById } from '@/lib/backend-api'
+import type { TaskRecord } from '@/lib/backend-api'
 import { toast } from 'vue-sonner'
 
 const route = useRoute()
@@ -200,16 +202,21 @@ interface InfoRow {
 const basicInfo = computed<InfoRow[]>(() => {
   const current = skill.value
   if (!current) return []
-  return [
+  const rows: InfoRow[] = [
     { label: 'Skill ID', value: current.key, mono: true },
     { label: '名称', value: current.name },
     { label: '描述', value: current.description },
     { label: '分类', value: current.category },
-    {
+  ]
+  // 组合 Skill 没有 Adapter，不展示这一行
+  if (current.adapterId) {
+    rows.push({
       label: '所属 Adapter',
-      value: adapter.value?.name ?? '未关联 Adapter',
+      value: adapter.value?.name ?? current.adapterId,
       to: `/adapters/${current.adapterId}`,
-    },
+    })
+  }
+  rows.push(
     { label: '版本', value: `v${current.version}` },
     { label: '执行模式', value: EXEC_MODE_LABEL[current.execution.mode] },
     { label: '超时', value: `${current.execution.timeoutSeconds} 秒` },
@@ -217,7 +224,8 @@ const basicInfo = computed<InfoRow[]>(() => {
     { label: '任务排队', value: current.execution.queueEnabled ? '已开启' : '已关闭' },
     { label: '创建时间', value: formatDateTime(current.createdAt) },
     { label: '更新时间', value: formatDateTime(current.updatedAt) },
-  ]
+  )
+  return rows
 })
 
 /* ───────────────────────── Tab 2 / 3：输入参数与输出定义 ───────────────────────── */
@@ -486,6 +494,8 @@ interface InvokeEnvelope {
 const invokeValues = reactive<Record<string, string | boolean>>({})
 const invokeErrors = reactive<Record<string, string>>({})
 const invoking = ref(false)
+/** 异步任务轮询时的步骤进度，如 "2/3" */
+const invokeProgress = ref('')
 const invokeResult = ref<InvokeEnvelope | null>(null)
 const lastPayload = ref<Record<string, unknown> | null>(null)
 
@@ -624,6 +634,37 @@ function resolveParams(): Record<string, unknown> | null {
   return valid ? payload : null
 }
 
+/** 轮询异步任务直到结束，返回最终记录（同时更新进度提示） */
+async function pollTask(taskId: string): Promise<TaskRecord | null> {
+  let last: TaskRecord | null = null
+  const deadline = Date.now() + 10 * 60 * 1000 // 最多等 10 分钟
+  while (taskId && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 500))
+    try {
+      last = (await taskById(taskId)).task
+    } catch {
+      continue // Controller 忙时忽略一次
+    }
+    if (last.steps?.length) {
+      const done = last.steps.filter((s) => s.status === 'success' || s.status === 'failed').length
+      invokeProgress.value = `${done}/${last.steps.length}`
+    }
+    if (!['pending', 'running'].includes(last.status)) break
+  }
+  return last
+}
+
+/** 把最终任务记录转成调用结果卡片需要的 envelope 形状 */
+function taskToEnvelope(task: TaskRecord | null, fallbackId: string): InvokeEnvelope {
+  return {
+    success: task?.status === 'success',
+    request_id: task?.id ?? fallbackId,
+    data: task?.data,
+    error: task?.error ? { code: 'EXECUTION_FAILED', message: task.error } : null,
+    metadata: { duration_ms: task?.durationMs ?? undefined },
+  }
+}
+
 async function runInvoke() {
   const current = skill.value
   if (!current || invoking.value) return
@@ -633,6 +674,7 @@ async function runInvoke() {
     toast.error('参数校验未通过', { description: '请检查必填项与 JSON 格式' })
     return
   }
+  invokeProgress.value = ''
 
   if (current.type === 'composite') {
     const skillMap: Record<string, string> = {}
@@ -642,13 +684,16 @@ async function runInvoke() {
     invoking.value = true
     lastPayload.value = params
     try {
-      const res = await invokeComposite(current.id, params, skillMap)
-      const envelope = res.envelope as InvokeEnvelope
+      // 组合整体异步：先拿 task_id，再轮询步骤进度
+      const res = await invokeComposite(current.id, params, skillMap, false)
+      const taskId = res.task_id ?? res.task?.id ?? ''
+      const final = await pollTask(taskId)
+      const envelope = taskToEnvelope(final, taskId)
       invokeResult.value = envelope
-      if (envelope?.success) {
+      if (envelope.success) {
         toast.success('组合执行成功', { description: `${current.steps?.length ?? 0} 步全部完成` })
       } else {
-        toast.error('组合执行失败', { description: envelope?.error?.message ?? '未知错误' })
+        toast.error('组合执行失败', { description: envelope.error?.message ?? '未知错误' })
       }
       await catalog.loadAll()
     } catch (err) {
@@ -675,7 +720,10 @@ async function runInvoke() {
   lastPayload.value = params
   try {
     const res = await invokeSkill(current.key, current.adapterId, params)
-    const envelope = res.envelope as InvokeEnvelope
+    // 异步 skill：先拿到 task_id，再轮询结果
+    const envelope = res.async
+      ? taskToEnvelope(await pollTask(res.task_id ?? res.task?.id ?? ''), res.task_id ?? '')
+      : (res.envelope as InvokeEnvelope)
     invokeResult.value = envelope
     if (envelope?.success) {
       toast.success('调用成功', { description: `耗时 ${formatDuration(envelope.metadata?.duration_ms)}` })
@@ -1222,7 +1270,7 @@ async function runInvoke() {
                 <Button size="sm" :disabled="invoking" @click="runInvoke">
                   <RefreshCwIcon v-if="invoking" class="animate-spin" />
                   <PlayIcon v-else />
-                  {{ invoking ? '调用中…' : '发起调用' }}
+                  {{ invoking ? (invokeProgress ? `调用中… ${invokeProgress}` : '调用中…') : '发起调用' }}
                 </Button>
               </div>
               <input ref="fileInput" type="file" class="hidden" @change="onFilePicked" />
@@ -1273,12 +1321,12 @@ async function runInvoke() {
 
                 <div>
                   <p class="mb-1.5 text-xs text-muted-foreground">请求参数</p>
-                  <pre class="rounded-lg bg-foreground/95 p-3 font-mono text-xs leading-5 text-background overflow-x-auto">{{ prettyJson(lastPayload) }}</pre>
+                  <pre class="rounded-lg border border-border bg-muted p-3 font-mono text-xs leading-5 text-foreground overflow-x-auto">{{ prettyJson(lastPayload) }}</pre>
                 </div>
 
                 <div v-if="invokeResult.success">
                   <p class="mb-1.5 text-xs text-muted-foreground">返回数据</p>
-                  <pre class="rounded-lg bg-foreground/95 p-3 font-mono text-xs leading-5 text-background overflow-x-auto">{{ prettyJson(invokeResult.data) }}</pre>
+                  <pre class="rounded-lg border border-border bg-muted p-3 font-mono text-xs leading-5 text-foreground overflow-x-auto">{{ prettyJson(invokeResult.data) }}</pre>
                 </div>
 
                 <div

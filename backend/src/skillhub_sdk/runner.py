@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import BaseAdapter
+from .context import Cancelled, SkillContext
 from .decorators import FunctionAdapter, collect
 # Controller 启动时通过环境变量注入；手动运行时为空（不校验，方便调试）
 ADAPTER_TOKEN = os.environ.get("SKILLHUB_ADAPTER_TOKEN", "")
@@ -74,6 +75,8 @@ class AdapterServer:
         self._active = 0
         self._last_activity = time.monotonic()
         self._started_at = time.monotonic()
+        # 正在执行的请求：request_id -> SkillContext（供 /v1/cancel 置位清标记）
+        self._contexts: dict[str, Any] = {}
 
     # ───────────────────── 初始化 ─────────────────────
 
@@ -83,6 +86,9 @@ class AdapterServer:
             await self.adapter.initialize(self.adapter.config)
             skills = await self.adapter.list_skills()
             self.skills = [s for s in skills if isinstance(s, dict)]
+            # 把已实现的生命周期回调带进元数据，界面据此列出可选回调
+            for item in self.skills:
+                item["callbacks"] = self.adapter.list_callbacks(str(item.get("id")))
             self.skill_map = {str(s.get("id")): s for s in self.skills}
             if self.adapter.runtime_state == "warming":
                 self.adapter.mark_runtime_ready("initialized")
@@ -181,6 +187,24 @@ class AdapterServer:
         if method == "POST" and path == "/v1/shutdown":
             self.stop_event.set()
             return 200, {"ok": True}
+        if method == "POST" and path == "/v1/cancel":
+            try:
+                req = self._json_body(body)
+            except (ValueError, UnicodeDecodeError):
+                return 400, {"ok": False, "error": "请求体不是合法 JSON"}
+            request_id = str(req.get("request_id") or "")
+            ctx = self._contexts.get(request_id)
+            if ctx is None:
+                return 404, {"ok": False, "error": f"没有正在执行的请求：{request_id}"}
+            ctx.cancel()
+            log.info("收到取消请求 request_id=%s", request_id)
+            return 200, {"ok": True, "request_id": request_id}
+        if method == "POST" and path == "/v1/callbacks/invoke":
+            try:
+                req = self._json_body(body)
+            except (ValueError, UnicodeDecodeError):
+                return 400, {"ok": False, "error": "请求体不是合法 JSON"}
+            return 200, await self.invoke_callback(req)
         if method == "GET" and path == "/":
             return 200, {
                 "service": "skillhub-adapter",
@@ -286,58 +310,138 @@ class AdapterServer:
                 self._ms(started),
             )
 
+        # 每次执行一个临时 ctx：与任务同生共死，不落盘
+        ctx: SkillContext | None = None
+        envelope: dict
         try:
-            req = self._json_body(body)
-            params = apply_defaults(skill, req.get("params") or {})
-            check_params(skill, params)
+            try:
+                req = self._json_body(body)
+                params = apply_defaults(skill, req.get("params") or {})
+                check_params(skill, params)
 
-            if self.adapter.runtime_state == "error":
-                raise SkillError(
-                    Codes.RUNTIME_NOT_READY,
-                    self.adapter.runtime_message or "runtime 未就绪",
-                    retryable=True,
+                # 组合编排会带上 composite 标记与已完成步骤的返回值
+                raw_ctx = req.get("ctx") or {}
+                ctx = SkillContext(
+                    request_id=request_id, composite=bool(raw_ctx.get("composite"))
                 )
+                for item in raw_ctx.get("res") or []:
+                    if isinstance(item, dict):
+                        ctx.add_result(
+                            str(item.get("step") or ""),
+                            str(item.get("skill") or ""),
+                            item.get("data"),
+                        )
+                for key, value in (raw_ctx.get("vars") or {}).items():
+                    ctx.set(str(key), value)
+                self._contexts[request_id] = ctx
 
-            timeout = float(
-                (skill.get("execution") or {}).get("timeout_seconds")
-                or self.args.request_timeout
-                or 120
-            )
-            async with self._slot():
-                data = await asyncio.wait_for(
-                    self.adapter.execute(skill_id, params, request_id), timeout=timeout
+                if self.adapter.runtime_state == "error":
+                    raise SkillError(
+                        Codes.RUNTIME_NOT_READY,
+                        self.adapter.runtime_message or "runtime 未就绪",
+                        retryable=True,
+                    )
+
+                timeout = float(
+                    (skill.get("execution") or {}).get("timeout_seconds")
+                    or self.args.request_timeout
+                    or 120
                 )
-            log.info(
-                "execute ok skill=%s request_id=%s duration_ms=%s",
-                skill_id,
-                request_id,
-                self._ms(started),
-            )
-            return ok(request_id, self.adapter.id, skill_id, data, self._ms(started))
+                async with self._slot():
+                    data = await asyncio.wait_for(
+                        self.adapter.execute(skill_id, params, request_id, ctx),
+                        timeout=timeout,
+                    )
+                ctx.add_result(skill_id, skill_id, data)
+                log.info(
+                    "execute ok skill=%s request_id=%s duration_ms=%s",
+                    skill_id,
+                    request_id,
+                    self._ms(started),
+                )
+                envelope = ok(request_id, self.adapter.id, skill_id, data, self._ms(started))
 
-        except SkillError as exc:
-            log.warning("execute 失败 skill=%s code=%s msg=%s", skill_id, exc.code, exc.message)
-            return fail(request_id, self.adapter.id, skill_id, exc.to_dict(), self._ms(started))
+            except Cancelled:
+                # 协作取消：skill 在检查点主动退出，不是错误，不打 traceback
+                log.info("execute 已取消 skill=%s request_id=%s", skill_id, request_id)
+                envelope = fail(
+                    request_id,
+                    self.adapter.id,
+                    skill_id,
+                    {"code": "TASK_CANCELLED", "message": "任务已取消", "details": None, "retryable": False},
+                    self._ms(started),
+                )
+            except SkillError as exc:
+                log.warning("execute 失败 skill=%s code=%s msg=%s", skill_id, exc.code, exc.message)
+                envelope = fail(request_id, self.adapter.id, skill_id, exc.to_dict(), self._ms(started))
+            except asyncio.TimeoutError:
+                log.error("execute 超时 skill=%s request_id=%s", skill_id, request_id)
+                envelope = fail(
+                    request_id,
+                    self.adapter.id,
+                    skill_id,
+                    {"code": Codes.EXECUTION_TIMEOUT, "message": "执行超时", "details": None, "retryable": True},
+                    self._ms(started),
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.exception("execute 异常 skill=%s request_id=%s", skill_id, request_id)
+                # 把真实异常写进响应：任务记录要能直接看到原因，而不是让人去翻日志
+                detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                envelope = fail(
+                    request_id,
+                    self.adapter.id,
+                    skill_id,
+                    {"code": Codes.EXECUTION_FAILED, "message": f"执行失败：{detail}", "details": None, "retryable": False},
+                    self._ms(started),
+                )
+        finally:
+            self._contexts.pop(request_id, None)
+
+        # 生命周期回调（快速失败，失败只记日志，不改变本次执行结果）
+        if ctx is None:
+            return envelope
+        cancelled = ctx.cancelled
+        await self._run_callbacks(
+            skill_id,
+            "on_cancel" if cancelled else ("on_complete" if envelope.get("success") else "on_error"),
+            ctx,
+        )
+        return envelope
+
+    async def _run_callbacks(self, skill_id: str, kind: str, ctx: SkillContext) -> None:
+        """执行该 skill 注册的回调；首个失败即终止，不影响任务结果。"""
+        try:
+            await asyncio.wait_for(
+                self.adapter.call_hook(skill_id, kind, ctx),
+                timeout=float(self.args.callback_timeout or 30),
+            )
         except asyncio.TimeoutError:
-            log.error("execute 超时 skill=%s request_id=%s", skill_id, request_id)
-            return fail(
-                request_id,
-                self.adapter.id,
-                skill_id,
-                {"code": Codes.EXECUTION_TIMEOUT, "message": "执行超时", "details": None, "retryable": True},
-                self._ms(started),
-            )
+            log.error("回调超时 skill=%s kind=%s", skill_id, kind)
+        except Exception:  # noqa: BLE001
+            log.exception("回调失败 skill=%s kind=%s", skill_id, kind)
+
+    async def invoke_callback(self, req: dict) -> dict:
+        """组合结束节点触发某个 skill 的回调（ctx 由平台构造并传入）。"""
+        skill_id = str(req.get("skill_id") or "")
+        kind = str(req.get("kind") or "on_complete")
+        raw_ctx = req.get("ctx") or {}
+        ctx = SkillContext(request_id=str(raw_ctx.get("request_id") or ""), composite=True)
+        for item in raw_ctx.get("res") or []:
+            if isinstance(item, dict):
+                ctx.add_result(
+                    str(item.get("step") or ""),
+                    str(item.get("skill") or ""),
+                    item.get("data"),
+                )
+        for key, value in (raw_ctx.get("vars") or {}).items():
+            ctx.set(str(key), value)
+        try:
+            await self.adapter.call_hook(skill_id, kind, ctx)
+            return {"ok": True}
         except Exception as exc:  # noqa: BLE001
-            log.exception("execute 异常 skill=%s request_id=%s", skill_id, request_id)
-            # 把真实异常写进响应：任务记录要能直接看到原因，而不是让人去翻日志
+            log.exception("组合回调失败 skill=%s kind=%s", skill_id, kind)
             detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-            return fail(
-                request_id,
-                self.adapter.id,
-                skill_id,
-                {"code": Codes.EXECUTION_FAILED, "message": f"执行失败：{detail}", "details": None, "retryable": False},
-                self._ms(started),
-            )
+            return {"ok": False, "error": f"回调失败：{detail}"}
 
     # ───────────────────── 工具 ─────────────────────
 
@@ -389,6 +493,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--idle-timeout", type=int, default=600)
     parser.add_argument("--max-concurrency", type=int, default=1)
     parser.add_argument("--request-timeout", type=float, default=120)
+    parser.add_argument("--callback-timeout", type=float, default=30)
     parser.add_argument("--log-level", default="INFO")
     return parser.parse_args(argv)
 

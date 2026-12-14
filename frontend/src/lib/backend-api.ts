@@ -80,7 +80,7 @@ export interface TaskStepTrace {
   id: string
   skillId: string
   taskId: string
-  status: 'running' | 'success' | 'failed'
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled'
   startedAt?: string
   finishedAt?: string | null
   durationMs?: number | null
@@ -91,7 +91,8 @@ export interface TaskRecord {
   id: string
   adapterId: string
   skillId: string
-  status: 'success' | 'failed'
+  /** pending 排队中 / running 执行中 / success / failed / cancelled */
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled'
   params: Record<string, unknown>
   durationMs: number | null
   createdAt: string
@@ -100,6 +101,12 @@ export interface TaskRecord {
   error: string | null
   data?: unknown
   source?: string
+  /** 本次调用在队列中等待的毫秒数 */
+  queueMs?: number
+  /** 是否异步任务 */
+  async?: boolean
+  /** Controller 重启导致的中断 */
+  interrupted?: boolean
   /** 调用窗口内抓到的进程输出（Web direct 接入时为业务错误行） */
   logs?: TaskLogRow[]
   /** composite = 组合任务，steps 为各步骤轨迹（子任务按 taskId 关联） */
@@ -254,10 +261,16 @@ export const adapterSkillMd = (id: string) =>
   )
 
 export const invokeSkill = (skillId: string, adapterId: string, params: Record<string, unknown>) =>
-  request<{ ok: boolean; envelope: any; task: TaskRecord }>(
-    `/skills/${encodeURIComponent(skillId)}/invoke`,
-    { method: 'POST', body: JSON.stringify({ adapter_id: adapterId, params }) },
-  )
+  request<{
+    ok: boolean
+    async?: boolean
+    task_id?: string
+    envelope?: any
+    task: TaskRecord
+  }>(`/skills/${encodeURIComponent(skillId)}/invoke`, {
+    method: 'POST',
+    body: JSON.stringify({ adapter_id: adapterId, params }),
+  })
 
 export interface WorkspaceItem {
   name: string
@@ -344,16 +357,41 @@ export const listTasks = (day = '') =>
 export const taskById = (id: string) =>
   request<{ ok: boolean; task: TaskRecord }>(`/tasks/${encodeURIComponent(id)}`)
 
+/** 取消任务：force=true 会终止该 Adapter 进程（连同其上所有请求） */
+export const cancelTask = (id: string, force = false) =>
+  request<{ ok: boolean; mode?: string; error?: string }>(
+    `/tasks/${encodeURIComponent(id)}/cancel`,
+    { method: 'POST', body: JSON.stringify({ force }) },
+  )
+
+/** 用原参数重跑一次，返回新任务 */
+export const retryTask = (id: string) =>
+  request<{ ok: boolean; task?: TaskRecord; error?: string }>(
+    `/tasks/${encodeURIComponent(id)}/retry`,
+    { method: 'POST', body: '{}' },
+  )
+
+/** 上次进程中断的任务 id 列表（启动时标记为失败） */
+export const interruptedTasks = () =>
+  request<{ ok: boolean; tasks: string[] }>('/tasks-interrupted')
+
 /** 组合 Skill：按 steps 顺序执行（skillMap 用于把画布里的 skill.id 映射成 skill.key） */
 export const invokeComposite = (
   skillId: string,
   params: Record<string, unknown>,
   skillMap: Record<string, string>,
+  wait = true,
 ) =>
-  request<{ ok: boolean; envelope: any; task: TaskRecord }>(
-    `/skills/${encodeURIComponent(skillId)}/composite`,
-    { method: 'POST', body: JSON.stringify({ params, skillMap }) },
-  )
+  request<{
+    ok: boolean
+    async?: boolean
+    task_id?: string
+    task: TaskRecord
+    envelope?: any
+  }>(`/skills/${encodeURIComponent(skillId)}/composite`, {
+    method: 'POST',
+    body: JSON.stringify({ params, skillMap, wait }),
+  })
 
 /** 后端没起时返回 false，不抛异常（带短超时，避免代理挂起） */
 export async function backendAvailable(): Promise<boolean> {

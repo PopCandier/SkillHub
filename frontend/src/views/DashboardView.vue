@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   BlocksIcon,
@@ -34,11 +34,13 @@ const catalog = useCatalogStore()
 
 const sys = ref<SystemInfo | null>(null)
 const loading = ref(false)
-let timer: ReturnType<typeof setInterval> | null = null
+/** 最后一次成功刷新的时间（页面不再轮询，靠用户手动刷新） */
+const lastSync = ref<Date | null>(null)
 
 async function loadSystem() {
   try {
     sys.value = await systemInfo()
+    if (sys.value?.ok) lastSync.value = new Date()
   } catch {
     sys.value = null
   }
@@ -133,12 +135,8 @@ async function refreshAll() {
 }
 
 onMounted(() => {
+  // 不轮询：进页面取一次，之后由用户点「刷新」
   void loadSystem()
-  timer = setInterval(loadSystem, 5000)
-})
-
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
 })
 </script>
 
@@ -147,8 +145,14 @@ onBeforeUnmount(() => {
     <PageHeader
       class="shrink-0"
       title="工作台"
-      description="Adapter、Skill 与运行状态的总体概览。"
+      description="Adapter、Skill 与运行状态的总体概览（手动刷新，不自动轮询）。"
     >
+      <template #meta>
+        <span v-if="lastSync" class="text-xs text-muted-foreground">
+          最后更新 {{ lastSync.toLocaleTimeString('zh-CN', { hour12: false }) }}
+        </span>
+        <span v-else class="text-xs text-muted-foreground">尚未获取数据</span>
+      </template>
       <template #actions>
         <Button variant="outline" size="sm" @click="router.push('/agents')">
           <Share2Icon />

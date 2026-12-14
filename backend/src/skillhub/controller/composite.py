@@ -65,14 +65,19 @@ def run_composite(
     request_id: str,
     skill_map: dict[str, str] | None = None,
     trace: list[dict] | None = None,
+    results: list[dict] | None = None,
+    on_step: Any = None,
 ) -> dict:
     """执行组合 Skill，返回映射后的 data；任一步失败即整体失败。
 
     skill_map：前端 skill.id → skill.key 的映射（画布里存的是前端 id）。
     trace：逐步追加的轨迹（步骤 id / skill / 子任务 id / 状态 / 耗时），
     失败时也会保留已完成的部分，供组合任务记录使用。
+    results：逐步累积的返回值 [{step, skill, data}]，作为 ctx.res 传给后续步骤与回调。
+    on_step：每步结束后回调（用于把 running 状态及时落盘）。
     """
     trace = trace if trace is not None else []
+    results = results if results is not None else []
     inputs = dict(params or {})
     # 补默认值：组合 skill 的参数定义里有 defaultValue 的，inputs 没传就补上
     for p in (skill.get("parameters") or []):
@@ -132,7 +137,13 @@ def run_composite(
             except BindingError as exc:
                 fail(f"第 {idx + 1} 步（{skill_key}）参数 {name} 绑定失败：{exc}", exc)
 
-        result = manager.invoke(adapter_id, skill_key, bound)
+        # 组合内步骤一律同步执行（链路需要上一步结果），并把已完成的返回值作为 ctx 传入
+        result = manager.invoke(
+            adapter_id,
+            skill_key,
+            bound,
+            ctx={"composite": True, "res": list(results)},
+        )
         child = result.get("task") or {}
         entry["taskId"] = str(child.get("id") or "")
         entry["durationMs"] = child.get("durationMs")
@@ -141,14 +152,22 @@ def run_composite(
         envelope = result.get("envelope") or {}
         if not envelope.get("success"):
             error = envelope.get("error") or {}
-            fail(
-                f"第 {idx + 1} 步（{skill_key}）执行失败：{error.get('code')} {error.get('message') or ''}".strip()
-            )
+            entry["status"] = "failed"
+            entry["error"] = (
+                f"第 {idx + 1} 步（{skill_key}）执行失败："
+                f"{error.get('code')} {error.get('message') or ''}"
+            ).strip()
+            if on_step is not None:
+                on_step(trace)
+            raise ManagerError(entry["error"])
 
         entry["status"] = "success"
         data = envelope.get("data")
         step_outputs[step_id] = data if isinstance(data, dict) else {}
+        results.append({"step": step_id, "skill": skill_key, "data": data})
         inputs.update(step_outputs[step_id])
+        if on_step is not None:
+            on_step(trace)
 
     out: dict[str, Any] = {}
     returns = skill.get("returns") or []

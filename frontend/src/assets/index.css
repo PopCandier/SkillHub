@@ -186,19 +186,35 @@
   .markdown-body pre {
     margin: 0 0 0.75rem;
     overflow-x: auto;
+    border: 1px solid var(--border);
     border-radius: 0.5rem;
-    background: oklch(0.205 0 0);
+    background: var(--muted);
     padding: 0.875rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.75rem;
     line-height: 1.25rem;
-    color: oklch(0.985 0 0);
+    color: var(--foreground);
   }
   .markdown-body pre code {
     background: transparent;
     padding: 0;
     color: inherit;
   }
+  /* 代码高亮配色（浅色 / 深色各一套） */
+  .markdown-body .tok-kw { color: oklch(0.52 0.19 300); }
+  .markdown-body .tok-str { color: oklch(0.53 0.13 145); }
+  .markdown-body .tok-com { color: oklch(0.62 0.01 260); font-style: italic; }
+  .markdown-body .tok-num { color: oklch(0.55 0.15 55); }
+  .markdown-body .tok-fn { color: oklch(0.52 0.17 255); }
+  .markdown-body .tok-var { color: oklch(0.55 0.18 25); }
+  .markdown-body .tok-key { color: oklch(0.45 0.06 240); }
+  .dark .markdown-body .tok-kw { color: oklch(0.78 0.14 305); }
+  .dark .markdown-body .tok-str { color: oklch(0.8 0.12 145); }
+  .dark .markdown-body .tok-com { color: oklch(0.6 0.01 260); }
+  .dark .markdown-body .tok-num { color: oklch(0.82 0.13 70); }
+  .dark .markdown-body .tok-fn { color: oklch(0.78 0.12 250); }
+  .dark .markdown-body .tok-var { color: oklch(0.8 0.12 25); }
+  .dark .markdown-body .tok-key { color: oklch(0.82 0.05 240); }
   .markdown-body table {
     margin: 0 0 0.75rem;
     width: 100%;

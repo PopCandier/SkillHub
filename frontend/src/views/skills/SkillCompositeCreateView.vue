@@ -204,6 +204,39 @@ const categoryOptions = SKILL_CATEGORIES.map((c) => ({ label: c, value: c }))
 const inputParams = ref<SkillParameter[]>([])
 const returnFields = ref<CompositeReturnField[]>([])
 
+/* 结束节点配置的回调：成功 / 失败两组，按顺序执行 */
+interface CallbackRow {
+  skillId: string
+  name: string
+}
+const callbacks = ref<{ on_complete: CallbackRow[]; on_error: CallbackRow[] }>({
+  on_complete: [],
+  on_error: [],
+})
+
+/** 画布上已添加的步骤节点可选（回调只能挂在已加入画布的 Skill 上） */
+const callbackSkillOptions = computed(() =>
+  skillNodes.value.map((n) => {
+    const skill = skillOf((n.data as any).skillId)
+    return { label: skill?.name ?? String((n.data as any).skillId), value: String((n.data as any).skillId) }
+  }),
+)
+
+/** 某个 skill 已实现的、属于该 kind 的回调 */
+function callbackNameOptions(skillId: string, kind: 'on_complete' | 'on_error') {
+  const implemented = skillOf(skillId)?.lifecycle ?? []
+  return (implemented.includes(kind) ? [kind] : []).map((k) => ({ label: k, value: k }))
+}
+
+function addCallback(kind: 'on_complete' | 'on_error') {
+  const first = callbackSkillOptions.value[0]?.value ?? ''
+  if (!first) {
+    toast.error('先往画布添加 Skill 节点')
+    return
+  }
+  callbacks.value[kind].push({ skillId: first, name: kind })
+}
+
 const singleSkills = computed(() => catalog.skills.filter((s) => s.type !== 'composite'))
 const skillOf = (skillId: string) => singleSkills.value.find((s) => s.id === skillId)
 
@@ -355,6 +388,16 @@ async function hydrateFromSaved() {
   }
   inputParams.value = skill.parameters.map((p) => ({ ...p, id: uid('param') }))
   returnFields.value = (skill.returns ?? []).map((r) => ({ ...r }))
+  callbacks.value = {
+    on_complete: (skill.callbacks?.on_complete ?? []).map((c) => ({
+      skillId: String(c.skillId),
+      name: String(c.name),
+    })),
+    on_error: (skill.callbacks?.on_error ?? []).map((c) => ({
+      skillId: String(c.skillId),
+      name: String(c.name),
+    })),
+  }
 
   const savedSteps = [...(skill.steps ?? [])].sort(
     (a, b) => Number(a.id.replace(/^s/, '')) - Number(b.id.replace(/^s/, '')),
@@ -724,6 +767,10 @@ async function save() {
     steps,
     returns,
     flowPositions,
+    callbacks: {
+      on_complete: callbacks.value.on_complete.map((c) => ({ skillId: c.skillId, name: c.name })),
+      on_error: callbacks.value.on_error.map((c) => ({ skillId: c.skillId, name: c.name })),
+    },
   }
 
   if (isEditing.value) {
@@ -1051,6 +1098,53 @@ async function save() {
               <Input v-model="f.description" class="h-8" placeholder="说明" />
             </div>
             <p v-if="!returnFields.length" class="text-xs text-muted-foreground">还没有返回字段</p>
+
+            <!-- 结束回调：链路结束后按顺序触发 -->
+            <div class="mt-2 flex flex-col gap-2 border-t border-border pt-3">
+              <p class="text-xs font-medium">结束回调</p>
+              <p class="text-[11px] text-muted-foreground">
+                编排结束后依次触发；某个回调失败即终止后续，不影响任务状态。
+              </p>
+
+              <template v-for="kind in (['on_complete', 'on_error'] as const)" :key="kind">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs">
+                    {{ kind === 'on_complete' ? '成功时（on_complete）' : '失败时（on_error）' }}
+                  </span>
+                  <Button variant="ghost" size="sm" @click="addCallback(kind)">
+                    <PlusIcon />
+                    添加
+                  </Button>
+                </div>
+                <div
+                  v-for="(cb, i) in callbacks[kind]"
+                  :key="`${kind}-${i}`"
+                  class="flex items-center gap-1.5"
+                >
+                  <SelectField
+                    v-model="cb.skillId"
+                    :options="callbackSkillOptions"
+                    placeholder="选择节点"
+                    class="min-w-0 flex-1"
+                  />
+                  <SelectField
+                    v-model="cb.name"
+                    :options="callbackNameOptions(cb.skillId, kind)"
+                    placeholder="回调"
+                    class="w-32"
+                  />
+                  <Button variant="ghost" size="icon-sm" aria-label="删除" @click="callbacks[kind].splice(i, 1)">
+                    <Trash2Icon />
+                  </Button>
+                </div>
+                <p
+                  v-if="callbacks[kind].length && !callbackNameOptions(callbacks[kind][0].skillId, kind).length"
+                  class="text-[11px] text-muted-foreground"
+                >
+                  该 Skill 没有实现 {{ kind }}
+                </p>
+              </template>
+            </div>
           </template>
 
           <template v-else-if="selectedNode?.type === 'composite-skill'">

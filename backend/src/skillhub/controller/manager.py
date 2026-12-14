@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import urllib.request
+import uuid
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -81,6 +82,70 @@ def _capture_logs(proc: "AdapterProcess", before_ids: set[int]) -> list[dict]:
             }
         )
     return rows
+
+
+class AdapterQueue:
+    """per-adapter 的 FIFO 执行队列：容量 = max_concurrency。
+
+    平台侧先排队（能看到队列位置），再让 adapter 执行；
+    adapter 自己的 `--max-concurrency` 与这里保持一致，避免"平台放进来、adapter 仍串行"。
+    """
+
+    def __init__(self, limit: int = 1) -> None:
+        self.limit = max(1, int(limit or 1))
+        self._cond = threading.Condition()
+        self._waiting: list[str] = []
+        self._running: set[str] = set()
+        self._cancelled: set[str] = set()
+
+    def enqueue(self, request_id: str) -> int:
+        """入队，返回当前排队位置（1 表示在队首）。"""
+        with self._cond:
+            self._cancelled.discard(request_id)
+            if request_id not in self._waiting:
+                self._waiting.append(request_id)
+            return self._waiting.index(request_id) + 1
+
+    def position(self, request_id: str) -> int:
+        with self._cond:
+            return self._waiting.index(request_id) + 1 if request_id in self._waiting else 0
+
+    def acquire(self, request_id: str) -> bool:
+        """阻塞到轮到自己；等待期间被取消则返回 False。"""
+        with self._cond:
+            while True:
+                if request_id in self._cancelled:
+                    self._cancelled.discard(request_id)
+                    return False
+                idx = self._waiting.index(request_id) if request_id in self._waiting else -1
+                if idx == 0 and len(self._running) < self.limit:
+                    self._waiting.pop(0)
+                    self._running.add(request_id)
+                    return True
+                self._cond.wait(0.2)
+
+    def release(self, request_id: str) -> None:
+        with self._cond:
+            self._running.discard(request_id)
+            self._cond.notify_all()
+
+    def cancel_waiting(self, request_id: str) -> bool:
+        """把还在排队的请求拉出队列；返回是否确实在队列里。"""
+        with self._cond:
+            if request_id in self._waiting:
+                self._waiting.remove(request_id)
+                self._cancelled.add(request_id)
+                self._cond.notify_all()
+                return True
+            return False
+
+    def snapshot(self) -> dict:
+        with self._cond:
+            return {
+                "limit": self.limit,
+                "running": len(self._running),
+                "waiting": list(self._waiting),
+            }
 
 
 def _read_json(path: Path, default: Any = None) -> Any:
@@ -186,7 +251,9 @@ class AdapterProcess:
         self._lock = threading.RLock()
         self._stdout_q: "queue.Queue[str]" = queue.Queue()
         self._logs: deque[dict] = deque(maxlen=400)
+        # 每天的日志文件：logs/adapter-YYYY-MM-DD.log（按写入日期切换，跨天自动换）
         self._log_file: Path | None = None
+        self._log_day: str = ""
         # 当前进程里读到的实时 Skill（与 meta["skills"] 的平台快照分开）
         self.live_skills: list[dict] = []
         # workspace 管理器
@@ -460,10 +527,13 @@ class AdapterProcess:
         entry = {"time": _now(), "channel": channel, "message": message}
         self._logs.append(entry)
         try:
-            if self._log_file is None:
+            # 按写入日期分文件：adapter-YYYY-MM-DD.log，跨天自动切新文件
+            day = time.strftime("%Y-%m-%d")
+            if self._log_file is None or self._log_day != day:
                 log_dir = self.dir / "logs"
                 log_dir.mkdir(parents=True, exist_ok=True)
-                self._log_file = log_dir / "adapter.log"
+                self._log_file = log_dir / f"adapter-{day}.log"
+                self._log_day = day
             with self._log_file.open("a", encoding="utf-8") as fh:
                 fh.write(f"{entry['time']} [{channel}] {message}\n")
         except OSError:
@@ -870,7 +940,14 @@ class AdapterProcess:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "status": self.status, "error": str(exc)}
 
-    def call(self, skill_id: str, params: dict, timeout: float | None = None) -> dict:
+    def call(
+        self,
+        skill_id: str,
+        params: dict,
+        timeout: float | None = None,
+        request_id: str = "",
+        ctx: dict | None = None,
+    ) -> dict:
         # 平台侧禁用覆盖（config/adapters/<id>.json 的 skillOverrides）
         override = (self.manager.adapter_config(self.id).get("skillOverrides") or {}).get(skill_id)
         if isinstance(override, dict) and override.get("enabled") is False:
@@ -897,8 +974,16 @@ class AdapterProcess:
             self.start(wait_ready=True)
 
         wait = float(timeout or (self.limits.get("request_timeout_seconds") or 120) + 15)
+        rid = request_id or f"req_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        payload: dict = {"params": params, "request_id": rid}
+        if ctx:
+            payload["ctx"] = ctx
         try:
-            envelope = self.post(f"/v1/skills/{skill_id}/execute", {"params": params}, timeout=wait)
+            envelope = self.post(
+                f"/v1/skills/{skill_id}/execute",
+                payload,
+                timeout=wait,
+            )
         except Exception as exc:  # noqa: BLE001
             self._refresh_state()
             raise ManagerError(f"调用 adapter 失败：{exc}") from exc
@@ -990,10 +1075,22 @@ class Manager:
         self.tasks: deque[dict] = deque(maxlen=200)
         self.tasks_dir = self.data_dir / "tasks"
         self._migrate_tasks()
-        # 正在执行的调用：{run_id: {adapterId, skillId, source, startedAt}}
+        # 正在执行的调用：{task_id: {adapterId, skillId, source, startedAt, cancel}}
         self._inflight: dict[str, dict] = {}
+        # per-adapter 执行队列（容量 = adapter 的 max_concurrency）
+        self._queues: dict[str, AdapterQueue] = {}
+        # 统计缓存：None 表示还没算过
+        self._task_stats: dict | None = None
+        # 被取消的任务（执行中收到取消，结果丢弃）
+        self._cancel_flags: dict[str, threading.Event] = {}
         self._orphan_checked = False  # 孤儿进程检测只在启动时跑一次
         self._recently_stopped: dict[str, float] = {}  # adapter_id → stop timestamp
+        # 上次进程留下的 pending/running 记录：标记为中断，交给用户决定是否重跑
+        self.interrupted_tasks: list[str] = []
+        try:
+            self.interrupted_tasks = self._mark_interrupted_tasks()
+        except Exception:  # noqa: BLE001
+            self.interrupted_tasks = []
 
     # ───────────────── 配置读取 ─────────────────
 
@@ -1344,49 +1441,220 @@ class Manager:
         except OSError:
             pass
 
-    def invoke(self, adapter_id: str, skill_id: str, params: dict, source: str = "ui") -> dict:
+    def _queue_for(self, adapter_id: str) -> AdapterQueue:
+        """该 adapter 的执行队列（容量取 adapter 配置的 max_concurrency）。"""
+        with self._lock:
+            queue = self._queues.get(adapter_id)
+            if queue is None:
+                limits = (self.adapter_config(adapter_id) or {}).get("limits") or {}
+                limit = int(limits.get("max_concurrency") or 1)
+                queue = AdapterQueue(limit)
+                self._queues[adapter_id] = queue
+            return queue
+
+    def queue_snapshot(self) -> dict:
+        with self._lock:
+            queues = dict(self._queues)
+        return {adapter_id: queue.snapshot() for adapter_id, queue in queues.items()}
+
+    def skill_meta(self, adapter_id: str, skill_id: str) -> dict:
+        """读某个 skill 的元数据（mode/cancellable/queue_enabled）。
+
+        快照里没有（adapter 还没启动过）就先拉一次，否则拿不到 mode。
+        """
+        proc = self.get(adapter_id)
+        for item in proc.live_skills or proc.meta.get("skills") or []:
+            if str(item.get("id")) == skill_id:
+                return item
+        try:
+            for item in proc.fetch_skills():
+                if str(item.get("id")) == skill_id:
+                    return item
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
+
+    def invoke(
+        self,
+        adapter_id: str,
+        skill_id: str,
+        params: dict,
+        source: str = "ui",
+        wait: bool = True,
+        request_id: str = "",
+        ctx: dict | None = None,
+    ) -> dict:
+        """执行 Skill。
+
+        wait=False 时立即返回 task（status=pending/running），后台线程继续跑，
+        由轮询或回调拿结果；`mode="async"` 的 skill 由调用方决定是否等待。
+        """
         proc = self.get(adapter_id)
         params = self._resolve_params(adapter_id, params)
-        started = time.time()
+        task_id = request_id or f"req_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
         created_at = _now()
-        run_id = f"run_{int(started * 1000)}_{id(params)}"
+
+        if not wait:
+            task = {
+                "id": task_id,
+                "adapterId": adapter_id,
+                "skillId": skill_id,
+                "status": "pending",
+                "params": params,
+                "data": None,
+                "durationMs": None,
+                "createdAt": created_at,
+                "finishedAt": None,
+                "elapsedMs": 0,
+                "error": None,
+                "source": source,
+                "async": True,
+            }
+            with self._lock:
+                self.tasks.appendleft(task)
+            self._persist_task(task)
+            threading.Thread(
+                target=self._run_task_guarded,
+                args=(adapter_id, skill_id, params, source, task_id, created_at, ctx),
+                name=f"task-{task_id}",
+                daemon=True,
+            ).start()
+            return {"task": task, "envelope": None, "warnings": []}
+
+        return self._run_task(adapter_id, skill_id, params, source, task_id, created_at, ctx)
+
+    def _run_task_guarded(
+        self, adapter_id, skill_id, params, source, task_id, created_at, ctx=None
+    ) -> None:
+        """后台线程入口：异常也要落一条失败记录，不能静默消失。"""
+        try:
+            self._run_task(adapter_id, skill_id, params, source, task_id, created_at, ctx)
+        except Exception as exc:  # noqa: BLE001
+            task = {
+                "id": task_id,
+                "adapterId": adapter_id,
+                "skillId": skill_id,
+                "status": "failed",
+                "params": params,
+                "data": None,
+                "durationMs": None,
+                "createdAt": created_at,
+                "finishedAt": _now(),
+                "elapsedMs": None,
+                "error": f"后台执行异常：{exc}",
+                "source": source,
+                "async": True,
+            }
+            with self._lock:
+                self.tasks.appendleft(task)
+            self._persist_task(task)
+
+    def _run_task(
+        self, adapter_id, skill_id, params, source, task_id, created_at, ctx=None
+    ) -> dict:
+        proc = self.get(adapter_id)
+        queue = self._queue_for(adapter_id)
+        cancel = threading.Event()
         with self._lock:
-            self._inflight[run_id] = {
-                "id": run_id,
+            self._inflight[task_id] = {
+                "id": task_id,
                 "adapterId": adapter_id,
                 "skillId": skill_id,
                 "source": source,
                 "startedAt": created_at,
+                "cancel": cancel,
             }
-        before_ids = {id(entry) for entry in proc.logs(tail=400)}
-        try:
-            envelope = proc.call(skill_id, params)
-        finally:
+            self._cancel_flags[task_id] = cancel
+
+        queued_at = time.time()
+        queue.enqueue(task_id)
+        acquired = queue.acquire(task_id)
+        queue_ms = int((time.time() - queued_at) * 1000)
+        if not acquired:
             with self._lock:
-                self._inflight.pop(run_id, None)
-        meta = envelope.get("metadata") or {}
-        task = {
-            "id": envelope.get("request_id") or f"req_{int(time.time() * 1000)}",
+                self._inflight.pop(task_id, None)
+                self._cancel_flags.pop(task_id, None)
+            task = {
+                "id": task_id,
+                "adapterId": adapter_id,
+                "skillId": skill_id,
+                "status": "cancelled",
+                "params": params,
+                "data": None,
+                "durationMs": queue_ms,
+                "createdAt": created_at,
+                "finishedAt": _now(),
+                "elapsedMs": queue_ms,
+                "error": "排队中被取消",
+                "source": source,
+                "async": False,
+            }
+            with self._lock:
+                self.tasks.appendleft(task)
+            self._persist_task(task)
+            return {"task": task, "envelope": None, "warnings": []}
+
+        started = time.time()
+        # 拿到槽位：把 pending 更新成 running，前端能看到「排队结束、开始执行」
+        running_task = {
+            "id": task_id,
             "adapterId": adapter_id,
             "skillId": skill_id,
-            "status": "success" if envelope.get("success") else "failed",
+            "status": "running",
             "params": params,
-            "data": envelope.get("data"),
+            "data": None,
+            "durationMs": None,
+            "createdAt": created_at,
+            "startedAt": _now(),
+            "finishedAt": None,
+            "elapsedMs": 0,
+            "queueMs": queue_ms,
+            "error": None,
+            "source": source,
+            "async": False,
+        }
+        with self._lock:
+            self.tasks.appendleft(running_task)
+        self._persist_task(running_task)
+
+        before_ids = {id(entry) for entry in proc.logs(tail=400)}
+        envelope = None
+        try:
+            envelope = proc.call(skill_id, params, request_id=task_id, ctx=ctx)
+        finally:
+            queue.release(task_id)
+            with self._lock:
+                self._inflight.pop(task_id, None)
+                self._cancel_flags.pop(task_id, None)
+
+        envelope = envelope or {}
+        cancelled = cancel.is_set()
+        success = bool(envelope.get("success")) and not cancelled
+        meta = envelope.get("metadata") or {}
+        task = {
+            "id": task_id,
+            "adapterId": adapter_id,
+            "skillId": skill_id,
+            "status": "cancelled" if cancelled else ("success" if success else "failed"),
+            "params": params,
+            "data": envelope.get("data"),  # 取消也保留结果，便于排查
             "durationMs": meta.get("duration_ms"),
             "createdAt": created_at,
             "finishedAt": _now(),
             "elapsedMs": int((time.time() - started) * 1000),
-            "error": (envelope.get("error") or {}).get("message"),
+            "queueMs": queue_ms,
+            "error": "任务已取消" if cancelled else (envelope.get("error") or {}).get("message"),
             "source": source,
+            "async": False,
             "logs": _capture_logs(proc, before_ids),
         }
         with self._lock:
             self.tasks.appendleft(task)
         self._persist_task(task)
         # 请求级日志：logs/<request_id>.log，文件名与任务 id 一致
-        self._write_request_log(adapter_id, str(task.get("id") or ""), task.get("logs") or [])
+        self._write_request_log(adapter_id, task_id, task.get("logs") or [])
         # 只累计本次请求目录的大小，避免每次调用都全盘重扫
-        proc.add_workspace_delta(str(task.get("id") or ""))
+        proc.add_workspace_delta(task_id)
 
         warnings: list[str] = []
         quota_mb = self.effective_quota_mb(adapter_id)
@@ -1398,6 +1666,80 @@ class Manager:
                     f"超过配额 {quota_mb} MB，建议清理"
                 )
         return {"task": task, "envelope": envelope, "warnings": warnings}
+
+    def cancel_task(self, task_id: str, force: bool = False) -> dict:
+        """取消任务：排队中直接出队；执行中置标记并通知 adapter；force 则杀进程。"""
+        queue_hit = False
+        with self._lock:
+            item = self._inflight.get(task_id)
+            flags = self._cancel_flags.get(task_id)
+        if item is not None:
+            adapter_id = str(item.get("adapterId") or "")
+            queue_hit = self._queue_for(adapter_id).cancel_waiting(task_id)
+            if flags is not None:
+                flags.set()
+            if force:
+                proc = self._adapters.get(adapter_id)
+                if proc is not None:
+                    proc._terminate()
+                    return {"ok": True, "mode": "killed", "adapterId": adapter_id}
+            # 通知 adapter 走协作取消（skill 检查 ctx.check_cancelled()）
+            proc = self._adapters.get(adapter_id)
+            if proc is not None and not queue_hit:
+                try:
+                    proc.post("/v1/cancel", {"request_id": task_id}, timeout=2)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {"ok": True, "mode": "dequeued" if queue_hit else "signalled", "adapterId": adapter_id}
+
+        # 不在执行中：已经是历史任务
+        task = self.task_by_id(task_id)
+        if task is None:
+            return {"ok": False, "error": f"任务不存在：{task_id}"}
+        if task.get("status") in ("pending", "running"):
+            patched = {
+                **task,
+                "status": "cancelled",
+                "finishedAt": _now(),
+                "error": "任务已取消",
+            }
+            self._persist_task(patched)
+            with self._lock:
+                self.tasks.appendleft(patched)
+            return {"ok": True, "mode": "marked"}
+        return {"ok": False, "error": f"任务已结束（{task.get('status')}），无法取消"}
+
+    def retry_task(self, task_id: str) -> dict:
+        """用原参数重跑一次，结果记为新任务；原任务保留。"""
+        task = self.task_by_id(task_id)
+        if task is None:
+            return {"ok": False, "error": f"任务不存在：{task_id}"}
+        params = task.get("params") or {}
+        if task.get("type") == "composite":
+            return {"ok": False, "error": "组合任务请从 Skill 详情重新发起"}
+        adapter_id = str(task.get("adapterId") or "")
+        skill_id = str(task.get("skillId") or "")
+        if not adapter_id or not skill_id:
+            return {"ok": False, "error": "任务缺少 adapter/skill 信息，无法重跑"}
+        result = self.invoke(adapter_id, skill_id, dict(params), source="retry")
+        return {"ok": True, "task": result["task"]}
+
+    def _mark_interrupted_tasks(self) -> list[str]:
+        """上次进程中断遗留的 pending/running 记录 → 标 failed，供前端提示用户重跑。"""
+        repaired: list[str] = []
+        for task in self.all_tasks():
+            if task.get("status") not in ("pending", "running"):
+                continue
+            patched = {
+                **task,
+                "status": "failed",
+                "finishedAt": _now(),
+                "error": "Controller 重启，任务被中断",
+                "interrupted": True,
+            }
+            self._persist_task(patched)
+            repaired.append(str(task.get("id") or ""))
+        return repaired
 
     def running_tasks(self) -> list[dict]:
         """正在执行的调用（耗时中的请求）。"""
@@ -1436,14 +1778,19 @@ class Manager:
             return day
         return time.strftime("%Y-%m-%d")
 
-    def _persist_task(self, task: dict) -> None:
+    def _persist_task(self, task: dict) -> bool:
+        """追加一条任务记录（同 id 后写入的覆盖前面的）。"""
         try:
             self.tasks_dir.mkdir(parents=True, exist_ok=True)
             path = self.tasks_dir / f"tasks-{self._task_day(task)}.jsonl"
             with path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(task, ensure_ascii=False) + "\n")
         except OSError:
-            pass
+            return False
+        # 统计缓存失效：下次查询概览时重算（Dashboard 已不轮询，重算频率很低）
+        with self._lock:
+            self._task_stats = None
+        return True
 
     def _migrate_tasks(self) -> None:
         """把旧的单文件 tasks.jsonl 按日期拆成 tasks/tasks-YYYY-MM-DD.jsonl。"""
@@ -1473,19 +1820,37 @@ class Manager:
             pass
 
     def cleanup_tasks(self, days: int) -> int:
-        """删除早于保留期的任务日志，返回删除的文件数。"""
-        if days <= 0 or not self.tasks_dir.is_dir():
+        """删除早于保留期的任务日志，返回删除的文件数。
+
+        顺带清理同保留期的运行日志：`logs/adapter-YYYY-MM-DD.log`
+        和请求级 `logs/<request_id>.log`（按修改时间判断），避免无限增长。
+        """
+        if days <= 0:
             return 0
         cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+        cutoff_ts = time.time() - days * 86400
         removed = 0
-        for path in self.tasks_dir.glob("tasks-*.jsonl"):
-            day = path.stem.replace("tasks-", "")
-            if day < cutoff:
+        if self.tasks_dir.is_dir():
+            for path in self.tasks_dir.glob("tasks-*.jsonl"):
+                day = path.stem.replace("tasks-", "")
+                if day < cutoff:
+                    try:
+                        path.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+
+        if self.plugin_dir.is_dir():
+            for path in self.plugin_dir.glob("*/logs/*.log"):
                 try:
-                    path.unlink()
-                    removed += 1
+                    if path.name == "adapter.log":  # 历史遗留文件，不再写入也不动它
+                        continue
+                    if path.stat().st_mtime < cutoff_ts:
+                        path.unlink()
                 except OSError:
                     pass
+        with self._lock:
+            self._task_stats = None
         return removed
 
     def adapter_for_skill(self, skill_key: str) -> str | None:
@@ -1505,36 +1870,98 @@ class Manager:
                     return adapter_id
         return None
 
-    def invoke_composite(self, skill: dict, params: dict) -> dict:
+    def invoke_composite(self, skill: dict, params: dict, wait: bool = True) -> dict:
         """组合 Skill：顺序调用各步骤，返回映射后的 data。
 
         无论成功失败都写一条组合任务记录（只含链路 steps，
         各步骤的日志留在对应子任务里，按 taskId 关联）。
+        组合整体天然异步：wait=False 时立即返回任务，后台执行。
         """
-        from .composite import run_composite
-
         payload = dict(params or {})
         request_id = payload.pop("__request_id__", f"req_{int(time.time() * 1000)}")
         skill_map = payload.pop("__skill_map__", {}) or {}
         created_at = _now()
-        started = time.time()
 
+        if not wait:
+            task = {
+                "id": request_id,
+                "type": "composite",
+                "adapterId": "",
+                "skillId": skill.get("key") or skill.get("id"),
+                "status": "pending",
+                "params": payload,
+                "data": None,
+                "durationMs": None,
+                "createdAt": created_at,
+                "finishedAt": None,
+                "elapsedMs": 0,
+                "error": None,
+                "source": "composite",
+                "steps": [],
+            }
+            with self._lock:
+                self.tasks.appendleft(task)
+            self._persist_task(task)
+            threading.Thread(
+                target=self._run_composite_task,
+                args=(skill, payload, request_id, created_at, skill_map),
+                name=f"composite-{request_id}",
+                daemon=True,
+            ).start()
+            return {"task": task, "envelope": None}
+
+        return self._run_composite_task(skill, payload, request_id, created_at, skill_map)
+
+    def _run_composite_task(
+        self,
+        skill: dict,
+        payload: dict,
+        request_id: str,
+        created_at: str,
+        skill_map: dict,
+    ) -> dict:
+        """执行一次组合（同步/后台共用）：边跑边 upsert，结束后触发回调。"""
+        from .composite import run_composite
+
+        started = time.time()
         trace: list[dict] = []
+        results: list[dict] = []
         data = None
         error: str | None = None
+        last_emit = 0.0
+
+        def emit_step(current: list[dict]) -> None:
+            """每步后写一条 running 记录（节流 0.5s，避免刷爆任务文件）。"""
+            nonlocal last_emit
+            now = time.time()
+            if now - last_emit < 0.5:
+                return
+            last_emit = now
+            self._upsert_composite(
+                skill, payload, request_id, created_at, started, current, None, None, "running"
+            )
+
         try:
-            data = run_composite(self, skill, payload, request_id, skill_map, trace=trace)
+            data = run_composite(
+                self,
+                skill,
+                payload,
+                request_id,
+                skill_map,
+                trace=trace,
+                results=results,
+                on_step=emit_step,
+            )
         except ManagerError as exc:
             error = str(exc)
         except Exception as exc:  # noqa: BLE001
-            # 意外错误也要留下轨迹，然后照常抛出，避免掩盖 bug
             error = f"组合执行异常：{exc}"
-            self._persist_composite_task(skill, payload, request_id, created_at, started, trace, None, error)
-            raise
 
+        callbacks = self._run_composite_callbacks(skill, request_id, trace, results, error)
         task = self._persist_composite_task(
-            skill, payload, request_id, created_at, started, trace, data, error
+            skill, payload, request_id, created_at, started, trace, data, error, callbacks
         )
+
         success = error is None
         envelope = {
             "success": success,
@@ -1547,6 +1974,40 @@ class Manager:
         }
         return {"task": task, "envelope": envelope}
 
+    def _upsert_composite(
+        self,
+        skill: dict,
+        payload: dict,
+        request_id: str,
+        created_at: str,
+        started: float,
+        trace: list[dict],
+        data: Any,
+        error: str | None,
+        status: str,
+    ) -> dict:
+        elapsed_ms = int((time.time() - started) * 1000)
+        task = {
+            "id": request_id,
+            "type": "composite",
+            "adapterId": "",
+            "skillId": skill.get("key") or skill.get("id"),
+            "status": status,
+            "params": payload,
+            "data": data,
+            "durationMs": elapsed_ms if status != "running" else None,
+            "createdAt": created_at,
+            "finishedAt": None if status == "running" else _now(),
+            "elapsedMs": elapsed_ms,
+            "error": error,
+            "source": "composite",
+            "steps": [dict(item) for item in trace],
+        }
+        with self._lock:
+            self.tasks.appendleft(task)
+        self._persist_task(task)
+        return task
+
     def _persist_composite_task(
         self,
         skill: dict,
@@ -1557,28 +2018,79 @@ class Manager:
         trace: list[dict],
         data: Any,
         error: str | None,
+        callbacks: list[dict] | None = None,
     ) -> dict:
-        elapsed_ms = int((time.time() - started) * 1000)
-        task = {
-            "id": request_id,
-            "type": "composite",
-            "adapterId": "",
-            "skillId": skill.get("key") or skill.get("id"),
-            "status": "success" if error is None else "failed",
-            "params": payload,
-            "data": data,
-            "durationMs": elapsed_ms,
-            "createdAt": created_at,
-            "finishedAt": _now(),
-            "elapsedMs": elapsed_ms,
-            "error": error,
-            "source": "composite",
-            "steps": trace,
-        }
-        with self._lock:
-            self.tasks.appendleft(task)
-        self._persist_task(task)
+        task = self._upsert_composite(
+            skill,
+            payload,
+            request_id,
+            created_at,
+            started,
+            trace,
+            data,
+            error,
+            "success" if error is None else "failed",
+        )
+        if callbacks is not None:
+            task["callbacks"] = callbacks
+            with self._lock:
+                self.tasks.appendleft(task)
+            self._persist_task(task)
         return task
+
+    def _run_composite_callbacks(
+        self,
+        skill: dict,
+        request_id: str,
+        trace: list[dict],
+        results: list[dict],
+        error: str | None,
+    ) -> list[dict]:
+        """按结束节点的配置依次触发回调；首个失败即终止，不影响任务状态。"""
+        config = skill.get("callbacks") or {}
+        kind = "on_complete" if error is None else "on_error"
+        entries = config.get(kind) or []
+        if not entries:
+            return []
+
+        ctx = {"request_id": request_id, "res": list(results), "vars": {}}
+        records: list[dict] = []
+        stopped = False
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            skill_key = str(entry.get("skillId") or "")
+            name = str(entry.get("name") or kind)
+            record = {"skillId": skill_key, "name": name, "status": "pending", "durationMs": None}
+            if stopped:
+                record["status"] = "skipped"
+                records.append(record)
+                continue
+
+            started = time.time()
+            adapter_id = self.adapter_for_skill(skill_key)
+            if not adapter_id:
+                record.update(status="failed", error=f"找不到 Adapter：{skill_key}")
+                stopped = True
+                records.append(record)
+                continue
+            try:
+                response = self.get(adapter_id).post(
+                    "/v1/callbacks/invoke",
+                    {"skill_id": skill_key, "kind": name, "ctx": ctx},
+                    timeout=35,
+                )
+                if response.get("ok"):
+                    record["status"] = "success"
+                else:
+                    record.update(status="failed", error=str(response.get("error") or "未知错误"))
+                    stopped = True
+            except Exception as exc:  # noqa: BLE001
+                record.update(status="failed", error=str(exc))
+                stopped = True
+            record["durationMs"] = int((time.time() - started) * 1000)
+            records.append(record)
+        return records
 
     def _read_task_file(self, day: str) -> list[dict]:
         """读某一天的任务文件；文件不存在或整行损坏都不抛错。"""
@@ -1620,16 +2132,16 @@ class Manager:
         with self._lock:
             memory = [t for t in self.tasks if self._task_day(t) == day]
 
-        seen: set = set()
-        merged: list[dict] = []
-        for task in [*memory, *self._read_task_file(day)]:
-            tid = task.get("id")
-            if tid in seen:
-                continue
-            seen.add(tid)
-            merged.append(task)
-        merged.sort(key=self._task_sort_key, reverse=True)
-        return merged
+        # 同 id 追加（upsert）：后写入的覆盖前面的，内存里的是最新状态
+        merged: dict[str, dict] = {}
+        for task in self._read_task_file(day):
+            merged[str(task.get("id"))] = task
+        # deque 左边最新，按时间正序覆盖 → 最新的赢
+        for task in reversed(memory):
+            merged[str(task.get("id"))] = task
+        items = list(merged.values())
+        items.sort(key=self._task_sort_key, reverse=True)
+        return items
 
     def task_by_id(self, task_id: str) -> dict | None:
         """按 id 找任务：先看内存，再按天从新到旧扫文件（步骤可能跨天）。"""
@@ -1641,7 +2153,7 @@ class Manager:
                     return task
         if self.tasks_dir.is_dir():
             for path in sorted(self.tasks_dir.glob("tasks-*.jsonl"), reverse=True):
-                for task in self._read_task_file(path.stem.replace("tasks-", "")):
+                for task in reversed(self._read_task_file(path.stem.replace("tasks-", ""))):
                     if str(task.get("id")) == task_id:
                         return task
         return None
@@ -1651,18 +2163,12 @@ class Manager:
         with self._lock:
             memory = list(self.tasks)
 
-        merged: list[dict] = []
+        # 同 id 后者覆盖：文件按天升序读，内存里的最新
+        merged: dict[str, dict] = {}
         if self.tasks_dir.is_dir():
             for path in sorted(self.tasks_dir.glob("tasks-*.jsonl")):
-                merged.extend(self._read_task_file(path.stem.replace("tasks-", "")))
-        merged.extend(memory)
-
-        seen: set = set()
-        unique: list[dict] = []
-        for task in merged:
-            tid = task.get("id")
-            if tid in seen:
-                continue
-            seen.add(tid)
-            unique.append(task)
-        return unique
+                for task in self._read_task_file(path.stem.replace("tasks-", "")):
+                    merged[str(task.get("id"))] = task
+        for task in reversed(memory):
+            merged[str(task.get("id"))] = task
+        return list(merged.values())

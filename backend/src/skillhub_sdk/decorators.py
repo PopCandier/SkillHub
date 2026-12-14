@@ -38,6 +38,8 @@ HEALTH_ATTR = "__skillhub_health__"
 STARTUP_ATTR = "__skillhub_startup__"
 SHUTDOWN_ATTR = "__skillhub_shutdown__"
 PROFILE_ATTR = "__skillhub_profile__"
+# 生命周期回调：同一个 skill 可以挂多个，按定义顺序串行执行
+CALLBACK_ATTR = "__skillhub_callbacks__"
 
 _KNOWN_TYPES = ("string", "number", "boolean", "object", "array", "file", "image")
 
@@ -281,6 +283,9 @@ def _build_meta(
     max_concurrency: int = 1,
     examples: list | None = None,
     http: dict | None = None,
+    mode: str = "sync",
+    cancellable: bool = False,
+    queue_enabled: bool = True,
 ) -> dict:
     skill_id = fn.__name__
     summary, doc_params, _return_doc = _parse_docstring(fn)
@@ -288,6 +293,8 @@ def _build_meta(
 
     # 参数说明优先级：装饰器 params= 覆盖 docstring
     parameter_descriptions = {**doc_params, **(params or {})}
+    if mode not in ("sync", "async"):
+        raise ValueError("mode 只能是 'sync' 或 'async'")
 
     meta = {
         "id": skill_id,
@@ -304,11 +311,13 @@ def _build_meta(
         ],
         "returns": _build_returns(returns),
         "execution": {
-            "mode": "sync",
+            "mode": mode,
             "timeout_seconds": timeout_seconds,
             "max_concurrency": max_concurrency,
-            "queue_enabled": True,
+            "queue_enabled": queue_enabled,
         },
+        # 作者是否实现了 ctx.check_cancelled() 检查点
+        "cancellable": bool(cancellable),
         "examples": examples or [],
     }
 
@@ -334,8 +343,16 @@ def skill(
     max_concurrency: int = 1,
     examples: list | None = None,
     http: dict | None = None,
+    mode: str = "sync",
+    cancellable: bool = False,
+    queue_enabled: bool = True,
 ):
-    """把一个函数声明成 Skill（函数名 = Skill ID，返回值必须是 dict）。"""
+    """把一个函数声明成 Skill（函数名 = Skill ID，返回值必须是 dict）。
+
+    mode="async"   调用立即返回 task_id，后台执行（仅 embedded / local_script 生效）
+    cancellable    声明已实现 ctx.check_cancelled() 检查点，平台可做协作取消
+    queue_enabled  adapter 队列满时排队（True）还是直接拒绝（False）
+    """
 
     def decorate(target: Callable) -> Callable:
         setattr(
@@ -352,6 +369,9 @@ def skill(
                 max_concurrency=max_concurrency,
                 examples=examples,
                 http=http,
+                mode=mode,
+                cancellable=cancellable,
+                queue_enabled=queue_enabled,
             ),
         )
         return target
@@ -359,6 +379,26 @@ def skill(
     if fn is not None and callable(fn):
         return decorate(fn)
     return decorate
+
+
+def _callback_decorator(kind: str):
+    def register(skill_id: str):
+        """把函数注册成某个 skill 的生命周期回调（同一个 skill 可挂多个，按定义顺序串行）。"""
+
+        def decorate(target: Callable) -> Callable:
+            existing = getattr(target, CALLBACK_ATTR, None) or []
+            setattr(target, CALLBACK_ATTR, [*existing, (str(skill_id), kind)])
+            return target
+
+        return decorate
+
+    return register
+
+
+# 执行完成、被取消、执行失败；都接收 ctx 参数
+on_complete = _callback_decorator("on_complete")
+on_cancel = _callback_decorator("on_cancel")
+on_error = _callback_decorator("on_error")
 
 
 def health(fn: Callable) -> Callable:
@@ -403,6 +443,8 @@ def collect(module: Any) -> dict:
     fns: dict[str, Callable] = {}
     hooks: dict[str, Callable] = {}
     profile_meta: dict = {}
+    # skill_id -> {on_complete: [fn, ...], on_cancel: [...], on_error: [...]}
+    callbacks: dict[str, dict[str, list[Callable]]] = {}
 
     for value in vars(module).values():
         if not callable(value):
@@ -411,6 +453,11 @@ def collect(module: Any) -> dict:
         prof = getattr(value, PROFILE_ATTR, None)
         if isinstance(prof, dict) and not profile_meta:
             profile_meta = dict(prof)
+
+        # 生命周期回调：同一函数可以注册多个 skill / 多种 kind
+        for skill_id, kind in getattr(value, CALLBACK_ATTR, []) or []:
+            bucket = callbacks.setdefault(skill_id, {})
+            bucket.setdefault(kind, []).append(value)
 
         meta = getattr(value, SKILL_ATTR, None)
         if isinstance(meta, dict):
@@ -431,7 +478,7 @@ def collect(module: Any) -> dict:
                     raise ValueError(f"@{hook} 只能标记一个函数")
                 hooks[hook] = value
 
-    return {"skills": skills, "fns": fns, "profile": profile_meta, **hooks}
+    return {"skills": skills, "fns": fns, "profile": profile_meta, "callbacks": callbacks, **hooks}
 
 
 async def _call(fn: Callable, *args: Any, **kwargs: Any) -> Any:
@@ -464,7 +511,7 @@ class FunctionAdapter(BaseAdapter):
         # http 是 adapter 内部实现细节，不对外暴露
         return [{k: v for k, v in s.items() if k != "http"} for s in self._skills]
 
-    async def execute(self, skill_id: str, params: dict, request_id: str) -> dict:
+    async def execute(self, skill_id: str, params: dict, request_id: str, ctx: Any = None) -> dict:
         fn = self._fns.get(skill_id)
         if fn is None:
             raise SkillError(Codes.SKILL_NOT_FOUND, f"未知 Skill：{skill_id}")
@@ -472,6 +519,9 @@ class FunctionAdapter(BaseAdapter):
         meta = next((s for s in self._skills if s["id"] == skill_id), {})
         allowed = {p["name"] for p in meta.get("parameters") or []}
         kwargs = {k: v for k, v in params.items() if k in allowed}
+        # ctx 是 SDK 注入的保留参数，不算 Agent 可见参数
+        if ctx is not None and _accepts(fn, "ctx"):
+            kwargs["ctx"] = ctx
 
         http_spec = meta.get("http")
         if http_spec:
@@ -498,6 +548,18 @@ class FunctionAdapter(BaseAdapter):
             )
         return result
 
+    async def call_hook(self, skill_id: str, kind: str, ctx: Any) -> None:
+        """执行某个 skill 注册的生命周期回调（按定义顺序，串行）。
+
+        任一回调抛异常即终止后续回调（快速失败），由调用方记录日志。
+        """
+        bucket = (self._registry.get("callbacks") or {}).get(skill_id) or {}
+        for hook in bucket.get(kind, []):
+            if _accepts(hook, "ctx"):
+                await _call(hook, ctx=ctx)
+            else:
+                await _call(hook)
+
     async def health_check(self) -> dict:
         fn = self._registry.get("health")
         if fn is None:
@@ -515,6 +577,13 @@ class FunctionAdapter(BaseAdapter):
             await _call(fn)
 
 
+    def list_callbacks(self, skill_id: str) -> list[str]:
+        bucket = (self._registry.get("callbacks") or {}).get(skill_id) or {}
+        # 按固定顺序返回，界面展示稳定
+        order = ("on_complete", "on_error", "on_cancel")
+        return [kind for kind in order if bucket.get(kind)]
+
+
 def _takes_args(fn: Callable) -> bool:
     try:
         params = [
@@ -525,3 +594,11 @@ def _takes_args(fn: Callable) -> bool:
     except (TypeError, ValueError):
         return False
     return len(params) >= 1
+
+
+def _accepts(fn: Callable, name: str) -> bool:
+    """函数签名里是否声明了某个保留参数（ctx / response）。"""
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False

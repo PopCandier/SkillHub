@@ -27,6 +27,99 @@ function renderInline(text: string): string {
   return out
 }
 
+/* ───────────────────────── 轻量代码高亮（无第三方依赖） ───────────────────────── */
+
+const KEYWORDS: Record<string, string[]> = {
+  python: [
+    'from', 'import', 'def', 'class', 'return', 'if', 'elif', 'else', 'for', 'while', 'in',
+    'not', 'and', 'or', 'is', 'None', 'True', 'False', 'try', 'except', 'finally', 'raise',
+    'with', 'as', 'pass', 'break', 'continue', 'lambda', 'global', 'nonlocal', 'yield',
+    'async', 'await', 'assert', 'del', 'while',
+  ],
+  ts: [
+    'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'import',
+    'from', 'export', 'default', 'interface', 'type', 'class', 'extends', 'new', 'await',
+    'async', 'throw', 'try', 'catch', 'finally', 'true', 'false', 'null', 'undefined', 'as', 'of', 'in',
+  ],
+  powershell: [
+    'if', 'else', 'elseif', 'foreach', 'for', 'while', 'function', 'return', 'param',
+    'try', 'catch', 'finally', 'throw', 'in', 'switch', '$null', '$true', '$false',
+  ],
+  bash: ['if', 'then', 'else', 'fi', 'for', 'do', 'done', 'while', 'function', 'return', 'export', 'in'],
+}
+KEYWORDS.javascript = KEYWORDS.ts
+KEYWORDS.json = []
+
+interface TokenRule {
+  cls: string
+  re: RegExp
+}
+
+function rulesFor(lang: string): TokenRule[] {
+  const hashComment = ['python', 'powershell', 'bash'].includes(lang)
+  const slashComment = ['ts', 'javascript'].includes(lang)
+  const rules: TokenRule[] = []
+  if (hashComment) rules.push({ cls: 'tok-com', re: /#[^\n]*/y })
+  if (slashComment) rules.push({ cls: 'tok-com', re: /\/\/[^\n]*/y })
+  rules.push(
+    {
+      cls: 'tok-str',
+      re: /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/y,
+    },
+    { cls: 'tok-num', re: /\b\d+(?:\.\d+)?\b/y },
+  )
+  return rules
+}
+
+/** 给一段代码加彩色 span；不认识的字符原样输出 */
+export function highlightCode(code: string, langRaw: string): string {
+  const lang = (langRaw || '').toLowerCase()
+  const keywords = new Set(KEYWORDS[lang] ?? [])
+  const rules = rulesFor(lang)
+  const isJson = lang === 'json'
+
+  let out = ''
+  let i = 0
+  while (i < code.length) {
+    let matched = false
+    for (const rule of rules) {
+      rule.re.lastIndex = i
+      const m = rule.re.exec(code)
+      if (m && m.index === i && m[0]) {
+        // JSON 里后面跟冒号的字符串是键，单独配色
+        const cls =
+          isJson && rule.cls === 'tok-str' && /^\s*:/.test(code.slice(i + m[0].length))
+            ? 'tok-key'
+            : rule.cls
+        out += `<span class="${cls}">${escapeHtml(m[0])}</span>`
+        i += m[0].length
+        matched = true
+        break
+      }
+    }
+    if (matched) continue
+
+    const ch = code[i]
+    // 单词：关键字 / JSON 键 / 函数名
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i + 1
+      while (j < code.length && /[A-Za-z0-9_$]/.test(code[j])) j++
+      const word = code.slice(i, j)
+      const rest = code.slice(j)
+      let cls = ''
+      if (keywords.has(word)) cls = 'tok-kw'
+      else if (/^\s*\(/.test(rest)) cls = 'tok-fn'
+      out += cls ? `<span class="${cls}">${escapeHtml(word)}</span>` : escapeHtml(word)
+      i = j
+      continue
+    }
+
+    out += escapeHtml(ch)
+    i++
+  }
+  return out
+}
+
 export function renderMarkdown(markdown: string): string {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n')
   const html: string[] = []
@@ -48,7 +141,7 @@ export function renderMarkdown(markdown: string): string {
       }
       i++ // 跳过结尾 ```
       html.push(
-        `<pre class="md-code" data-lang="${escapeHtml(lang)}"><code>${escapeHtml(buf.join('\n'))}</code></pre>`,
+        `<pre class="md-code" data-lang="${escapeHtml(lang)}"><code>${highlightCode(buf.join('\n'), lang)}</code></pre>`,
       )
       continue
     }

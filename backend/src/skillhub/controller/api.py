@@ -137,12 +137,44 @@ class App:
             return 200, {"ok": True, "day": day, "count": len(tasks), "tasks": tasks}
 
         # 单个任务：组合任务的步骤可能跨天，按 id 兜底查找
-        if method == "GET" and path.startswith("/api/backend/tasks/"):
-            task_id = path[len("/api/backend/tasks/"):].strip("/")
+        if path.startswith("/api/backend/tasks/") and method in ("GET", "POST"):
+            rest = path[len("/api/backend/tasks/"):].strip("/")
+            task_id, _, verb = rest.rpartition("/")
+            if verb in ("cancel", "retry"):
+                if method != "POST":
+                    return 405, {"ok": False, "error": "请用 POST"}
+                if verb == "cancel":
+                    payload = self._json_body(body)
+                    return 200, self.manager.cancel_task(task_id, force=bool(payload.get("force")))
+                return 200, self.manager.retry_task(task_id)
+            task = self.manager.task_by_id(rest) if rest else None
+            if task is None:
+                return 404, {"ok": False, "error": f"任务不存在：{rest}"}
+            return 200, {"ok": True, "task": task}
+
+        # 队列快照：每个 adapter 的并发上限 / 正在跑 / 排队中
+        if method == "GET" and path == "/api/backend/queue":
+            return 200, {"ok": True, "queues": self.manager.queue_snapshot()}
+
+        # 上次进程中断的任务（启动时标记），前端据此提示用户是否重跑
+        if method == "GET" and path == "/api/backend/tasks-interrupted":
+            return 200, {"ok": True, "tasks": list(getattr(self.manager, "interrupted_tasks", []))}
+
+        # Agent 侧异步结果：轮询任务
+        if method == "GET" and path.startswith("/api/agent/v1/tasks/"):
+            task_id = path[len("/api/agent/v1/tasks/"):].strip("/")
             task = self.manager.task_by_id(task_id) if task_id else None
             if task is None:
                 return 404, {"ok": False, "error": f"任务不存在：{task_id}"}
-            return 200, {"ok": True, "task": task}
+            return 200, {
+                "ok": True,
+                "task_id": task.get("id"),
+                "status": task.get("status"),
+                "data": task.get("data"),
+                "error": task.get("error"),
+                "steps": task.get("steps") or [],
+                "durationMs": task.get("durationMs"),
+            }
 
         # Agent 同步 API
         if method == "GET" and path == "/api/backend/agents":
@@ -320,6 +352,23 @@ class App:
             except Exception as exc:  # noqa: BLE001
                 return 400, {"ok": False, "error": f"附件写入失败：{exc}"}
 
+        # 异步 skill：立即返回 task_id，后台线程执行；调用方用 /api/agent/v1/tasks/<id> 取结果
+        if self._wants_async(adapter_id, skill_id, payload):
+            try:
+                result = self.manager.invoke(
+                    adapter_id, skill_id, params, source="agent", wait=False, request_id=request_id
+                )
+            except ManagerError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            task = result["task"]
+            return 200, {
+                "ok": True,
+                "async": True,
+                "task_id": task["id"],
+                "status": task["status"],
+                "poll": f"/api/agent/v1/tasks/{task['id']}",
+            }
+
         try:
             result = self.manager.invoke(adapter_id, skill_id, params, source="agent")
         except ManagerError as exc:
@@ -333,6 +382,17 @@ class App:
             "error": envelope.get("error"),
             "warnings": result.get("warnings") or [],
         }
+
+    def _wants_async(self, adapter_id: str, skill_id: str, payload: dict) -> bool:
+        """skill 声明了 mode=async 且 runtime 支持（embedded / local_script）才走异步。"""
+        if payload.get("wait") is True:  # 调用方显式要求等待
+            return False
+        runtime = str(self.manager.adapter_meta(adapter_id).get("runtime") or "")
+        if runtime not in ("embedded", "local_script"):
+            return False
+        meta = self.manager.skill_meta(adapter_id, skill_id)
+        mode = str((meta.get("execution") or {}).get("mode") or "sync")
+        return mode == "async"
 
     def _attachment_limit(self) -> int:
         """单个附件的字节上限（config/platform.json: attachmentMaxMb）。"""
@@ -780,8 +840,12 @@ class App:
             params["__skill_map__"] = payload["skillMap"]
 
         # 组合失败也返回 200：任务记录已落盘，前端据 envelope.success 展示错误
-        result = self.manager.invoke_composite(skill, params)
+        # wait=false 时立即返回任务，前端轮询 /tasks/<id> 看步骤进度
+        wait = payload.get("wait", True) is not False
+        result = self.manager.invoke_composite(skill, params, wait=wait)
         envelope = result.get("envelope") or {}
+        if not wait:
+            return 200, {"ok": True, "async": True, "task_id": result["task"]["id"], **result}
         return 200, {"ok": bool(envelope.get("success")), **result}
 
     def _invoke(self, skill_id: str, body: bytes) -> tuple[int, Any]:
@@ -796,6 +860,10 @@ class App:
             return 400, {"ok": False, "error": "缺少 adapter_id"}
         if not isinstance(params, dict):
             return 400, {"ok": False, "error": "params 必须是对象"}
+
+        if self._wants_async(adapter_id, skill_id, payload):
+            result = self.manager.invoke(adapter_id, skill_id, params, wait=False)
+            return 200, {"ok": True, "async": True, "task_id": result["task"]["id"], "task": result["task"]}
 
         return 200, {"ok": True, **self.manager.invoke(adapter_id, skill_id, params)}
 

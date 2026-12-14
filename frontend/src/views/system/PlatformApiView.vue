@@ -386,7 +386,108 @@ Content-Type: application/json
 
 ## 附件
 
-组合 Skill 也支持 \`attachments\`，平台用第一个 step 的 Adapter 落盘。`,
+组合 Skill 也支持 \`attachments\`，平台落到组合自己的工作区
+\`plugin/_composite/<skill-id>/workspace/input/<request_id>/\`（不是某个步骤的 Adapter 工作区）。
+
+## 任务轨迹
+
+每次组合调用只落一条组合任务（\`type: composite\`），\`steps\` 记录每一步的
+skill / 子任务 id / 状态 / 耗时；各步骤的日志留在对应子任务里，按 \`taskId\` 关联，
+任务详情页会把它们汇总展示。失败也会落盘。`,
+  },
+  {
+    id: 'async',
+    title: '异步任务、队列与回调',
+    content: `# 异步任务、队列与回调
+
+## 在代码里声明
+
+\`\`\`python
+from skillhub_sdk import skill, on_complete, on_cancel, on_error
+
+@skill(description="慢任务", mode="async", cancellable=True)
+def slow_task(seconds: int = 10, ctx=None) -> dict:
+    """:param seconds: 运行秒数"""
+    started = time.time()
+    while time.time() - started < seconds:
+        time.sleep(0.2)
+        ctx.check_cancelled()      # 被取消时抛 Cancelled，函数立刻退出
+    return {"elapsed": round(time.time() - started, 2)}
+
+@on_complete("slow_task")
+def after(ctx):
+    print(ctx.request_id, ctx.res, ctx.is_composite())
+\`\`\`
+
+| 参数 | 含义 |
+| --- | --- |
+| \`mode="async"\` | 调用立即返回 task_id，后台执行（仅 embedded / local_script 生效） |
+| \`cancellable=True\` | 声明已实现 \`ctx.check_cancelled()\` 检查点，平台可做协作取消 |
+| \`queue_enabled=False\` | 队列满时直接拒绝，而不是排队 |
+
+## 调用与轮询
+
+\`\`\`http
+POST /api/backend/skills/slow_task/invoke
+{"adapter_id": "demo", "params": {"seconds": 10}}
+
+→ {"ok": true, "async": true, "task_id": "req_...", "task": {...}}
+\`\`\`
+
+\`\`\`http
+GET /api/agent/v1/tasks/req_...        （需 X-SkillHub-Token）
+→ {"status": "running | success | failed | cancelled", "data": ..., "steps": [...]}
+\`\`\`
+
+## 取消与重跑
+
+\`\`\`http
+POST /api/backend/tasks/<task_id>/cancel     {"force": false}
+POST /api/backend/tasks/<task_id>/retry
+\`\`\`
+
+取消分三档：
+1. 还在排队 → 直接出队，不执行
+2. 执行中 → 置取消标记并通知 adapter；skill 在 \`check_cancelled()\` 处退出
+3. \`force: true\` → 终止该 Adapter 进程（其上**所有**正在执行的请求都会失败）
+
+被取消的任务仍保留已产出的 data，状态记为 \`cancelled\`。
+
+## 队列
+
+\`\`\`http
+GET /api/backend/queue
+→ {"queues": {"image-ocr": {"limit": 1, "running": 1, "waiting": ["req_..."]}}}
+\`\`\`
+
+同一 Adapter 的请求按 FIFO 排队，容量 = Adapter「运行配置」里的**并发上限**（重启 Adapter 生效）。
+\`max_concurrency\` 调高后，多个 Skill 共享这些槽位；Skill 自己的 \`max_concurrency\` 限制它最多占几个槽。
+
+## 回调
+
+| 装饰器 | 时机 |
+| --- | --- |
+| \`@on_complete("skill_id")\` | 执行成功 |
+| \`@on_error("skill_id")\` | 执行失败 |
+| \`@on_cancel("skill_id")\` | 被执行中取消 |
+
+- 同一个 Skill 可以挂**多个**同种回调，按定义顺序**串行**执行
+- 首个失败即终止后续（快速失败），失败只记日志，不改变任务结果
+- 单个回调默认 30 秒超时
+
+## ctx（执行上下文）
+
+一次执行内有效，随任务创建和销毁，不落盘、不放进返回值。
+
+| 成员 | 说明 |
+| --- | --- |
+| \`ctx.res\` | 已完成步骤的返回值 \`[{step, skill, data}]\`（组合时由平台累积） |
+| \`ctx.vars\` / \`ctx.set\` / \`ctx.get\` | 本次执行的临时便签 |
+| \`ctx.result(step_id)\` | 按步骤 id 取返回 |
+| \`ctx.is_composite()\` | true = 由组合编排触发 |
+| \`ctx.check_cancelled()\` | 取消检查点，被取消时抛 \`Cancelled\` |
+
+Skill 函数只要声明了 \`ctx\` 参数就会自动注入，不需要在元数据里声明，也不会出现在 Agent 可见的参数表里。`,
   },
   {
     id: 'local-script',

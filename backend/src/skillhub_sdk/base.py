@@ -66,9 +66,25 @@ class BaseAdapter(ABC):
 
     @abstractmethod
     async def execute(
-        self, skill_id: str, params: dict[str, Any], request_id: str
+        self,
+        skill_id: str,
+        params: dict[str, Any],
+        request_id: str,
+        ctx: Any = None,
     ) -> dict[str, Any]:
-        """执行 Skill，返回统一 data 对象；错误请抛 SkillError。"""
+        """执行 Skill，返回统一 data 对象；错误请抛 SkillError。
+
+        ctx 是本次执行的临时上下文（见 skillhub_sdk.context.SkillContext），
+        用于检查取消标记、读已完成步骤结果；不需要时可以忽略。
+        """
+
+    async def call_hook(self, skill_id: str, kind: str, ctx: Any) -> None:
+        """执行 skill 注册的生命周期回调（on_complete / on_cancel / on_error）。"""
+        return None
+
+    def list_callbacks(self, skill_id: str) -> list[str]:
+        """该 skill 已实现的生命周期回调种类，供界面展示（默认没有）。"""
+        return []
 
     async def health_check(self) -> dict[str, Any]:
         """轻量健康信息，不得触发昂贵推理。"""

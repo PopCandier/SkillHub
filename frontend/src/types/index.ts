@@ -111,6 +111,8 @@ export interface Adapter {
   pythonHint?: string
   /** 启动 Adapter 时默认启用的 Skill key 列表（启动配置） */
   startupSkills?: string[]
+  /** 运行限制：并发 / 超时（平台队列容量 = max_concurrency） */
+  limits?: Record<string, number>
   /** 接入方式（embedded / web_service / external_api / local_script） */
   runtimeType?: string
   /** 已创建但尚未调通（没有 Skill 也没同步过） */
@@ -185,6 +187,10 @@ export interface Skill {
   returns?: CompositeReturnField[]
   /** 仅组合 Skill 有值：画布布局（开始/结束节点与步骤节点坐标），编辑时还原 */
   flowPositions?: CompositeFlowPositions | FlowPosition[]
+  /** 仅组合 Skill 有值：结束节点配置的回调 */
+  callbacks?: CompositeCallbacks
+  /** 单点 Skill：该 skill 已实现的生命周期回调种类（on_complete / on_error / on_cancel） */
+  lifecycle?: string[]
   createdAt: string
   updatedAt: string
 }
@@ -217,6 +223,21 @@ export interface CompositeReturnField {
   from: BindingValue
   /** 派生字段：由连线自动吸附生成（可删除） */
   derived?: boolean
+}
+
+/** 结束节点配置的生命周期回调（按顺序执行） */
+export interface CompositeCallbackEntry {
+  /** 提供回调的步骤节点 id（仅用于界面定位） */
+  nodeId?: string
+  /** 回调所属的单点 Skill key */
+  skillId: string
+  /** on_complete / on_error */
+  name: string
+}
+
+export interface CompositeCallbacks {
+  on_complete?: CompositeCallbackEntry[]
+  on_error?: CompositeCallbackEntry[]
 }
 
 export interface FlowPosition {
@@ -279,6 +300,12 @@ export interface Task {
   timeline: TaskTimelineEntry[]
   /** 仅组合任务有值：按顺序的步骤轨迹 */
   steps?: TaskStepTrace[]
+  /** 异步任务（调用立即返回，后台执行） */
+  async?: boolean
+  /** 队列等待耗时（毫秒） */
+  queueMs?: number | null
+  /** Controller 重启导致的中断 */
+  interrupted?: boolean
 }
 
 /* ───────────────────────── Settings ───────────────────────── */

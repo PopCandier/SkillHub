@@ -1,0 +1,10 @@
+2026-12-14T10:38:03+08:00 [ERR] [INFO] 2026-12-14 10:38:03,320 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-14T10:38:03+08:00 [ERR] [INFO] 2026-12-14 10:38:03,385 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-14T10:38:03+08:00 [ERR] [INFO] 2026-12-14 10:38:03,386 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_det_small.onnx
+2026-12-14T10:38:04+08:00 [ERR] [INFO] 2026-12-14 10:38:04,120 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-14T10:38:04+08:00 [ERR] [INFO] 2026-12-14 10:38:04,122 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-14T10:38:04+08:00 [ERR] [INFO] 2026-12-14 10:38:04,123 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\ch_ppocr_mobile_v2.0_cls_mobile.onnx
+2026-12-14T10:38:04+08:00 [ERR] [INFO] 2026-12-14 10:38:04,180 [RapidOCR] base.py:23: Using engine_name: onnxruntime
+2026-12-14T10:38:04+08:00 [ERR] [INFO] 2026-12-14 10:38:04,202 [RapidOCR] download_file.py:60: File exists and is valid: E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-14T10:38:04+08:00 [ERR] [INFO] 2026-12-14 10:38:04,202 [RapidOCR] main.py:63: Using E:\Anaconda\envs\local-ocr\Lib\site-packages\rapidocr\models\PP-OCRv6_rec_small.onnx
+2026-12-14T10:38:04+08:00 [ERR] 2026-12-14 10:38:04,591 INFO skillhub.adapter: execute ok skill=image_ocr request_id=req_1797215883290_8f9238 duration_ms=1300

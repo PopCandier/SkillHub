@@ -2,12 +2,15 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  BanIcon,
   CalendarIcon,
   CircleXIcon,
   CopyIcon,
   EyeIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SparklesIcon,
+  ZapIcon,
 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -26,7 +29,7 @@ import DataTable from '@/components/common/DataTable.vue'
 import type { DataColumn } from '@/components/common/types'
 import { useCatalogStore } from '@/stores/catalog'
 import { TASK_STATUS_META, TASK_TYPE_LABEL, type Task, type TaskLogEntry, type TaskStatus, type TaskStepTrace } from '@/types'
-import { taskById, type TaskRecord } from '@/lib/backend-api'
+import { taskById, retryTask, cancelTask, type TaskRecord } from '@/lib/backend-api'
 import { cn, copyText, formatDateTime, formatDuration, prettyJson } from '@/lib/utils'
 import { toast } from 'vue-sonner'
 
@@ -237,6 +240,54 @@ async function copyPayload(value: unknown, label: string) {
   else toast.error('复制失败', { description: '当前浏览器不支持剪贴板访问' })
 }
 
+/* ─────────────── 取消 / 强杀 / 重跑 ─────────────── */
+
+const killing = ref(false)
+
+/** 正在执行或排队中的任务才允许取消 */
+const canCancel = computed(() =>
+  ['pending', 'running'].includes(selectedTask.value?.status ?? ''),
+)
+
+async function cancelSelected(force = false) {
+  const task = selectedTask.value
+  if (!task) return
+  if (force && !killing.value) {
+    killing.value = true
+    try {
+      const res = await cancelTask(task.id, true)
+      if (!res.ok) toast.error('强杀失败', { description: res.error })
+      else toast.warning('已终止 Adapter 进程', { description: '该 Adapter 上所有请求都会失败' })
+      await refresh()
+    } finally {
+      killing.value = false
+    }
+    return
+  }
+  const res = await cancelTask(task.id, false)
+  if (!res.ok) {
+    toast.error('取消失败', { description: res.error })
+    return
+  }
+  toast.success('已请求取消', {
+    description: res.mode === 'dequeued' ? '任务还在排队，已直接出队' : '正在执行的 Skill 会尽快退出',
+  })
+  await refresh()
+}
+
+async function retrySelected() {
+  const task = selectedTask.value
+  if (!task) return
+  const res = await retryTask(task.id)
+  if (!res.ok) {
+    toast.error('无法重跑', { description: res.error })
+    return
+  }
+  toast.success('已重新发起', { description: `新任务 ${res.task?.id ?? ''}` })
+  await refresh()
+  if (res.task?.id) selectedId.value = res.task.id
+}
+
 /** 时间线圆点配色 */
 const DOT_CLASS: Record<TaskStatus, string> = {
   pending: 'bg-status-stopped',
@@ -385,7 +436,7 @@ function timeLabel(iso: string): string {
         </SheetHeader>
 
         <div v-if="selectedTask" class="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
-          <!-- 状态 + 类型 -->
+          <!-- 状态 + 类型 + 操作 -->
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <StatusBadge
@@ -393,8 +444,55 @@ function timeLabel(iso: string): string {
                 :pulse="selectedTask.status === 'running'"
               />
               <Badge variant="secondary">{{ TASK_TYPE_LABEL[selectedTask.type] }}</Badge>
+              <Badge v-if="selectedTask.async" variant="outline" class="text-[10px]">异步</Badge>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <template v-if="canCancel">
+                <Button variant="outline" size="sm" @click="cancelSelected(false)">
+                  <BanIcon />
+                  取消
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  :disabled="killing"
+                  title="终止该 Adapter 进程：其上正在执行的请求都会失败"
+                  @click="cancelSelected(true)"
+                >
+                  <ZapIcon />
+                  {{ killing ? '终止中…' : '强制终止' }}
+                </Button>
+              </template>
+              <Button
+                v-else-if="selectedTask.type !== 'composite' && selectedTask.requestPayload"
+                variant="outline"
+                size="sm"
+                @click="retrySelected"
+              >
+                <RotateCcwIcon />
+                重新执行
+              </Button>
             </div>
           </div>
+
+          <!-- 排队 / 中断提示 -->
+          <p
+            v-if="selectedTask.status === 'pending'"
+            class="rounded-lg border border-border bg-muted px-3 py-2 text-xs text-muted-foreground"
+          >
+            {{
+              selectedTask.queueMs
+                ? `排队中，前面已等待 ${formatDuration(selectedTask.queueMs)}`
+                : '排队中，等待 Adapter 空闲'
+            }}
+          </p>
+          <p
+            v-if="selectedTask.interrupted"
+            class="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          >
+            该任务因 Controller 重启被中断，可按需重新执行。
+          </p>
 
           <!-- 基本信息 -->
           <div class="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -456,7 +554,7 @@ function timeLabel(iso: string): string {
             </div>
             <pre
               v-if="selectedTask.requestPayload"
-              class="overflow-x-auto rounded-lg bg-foreground/95 p-3 font-mono text-xs leading-5 text-background"
+              class="overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs leading-5 text-foreground"
             >{{ prettyJson(selectedTask.requestPayload) }}</pre>
             <p v-else class="text-xs text-muted-foreground">该任务没有请求参数</p>
           </div>
@@ -477,7 +575,7 @@ function timeLabel(iso: string): string {
             </div>
             <pre
               v-if="selectedTask.responsePayload"
-              class="overflow-x-auto rounded-lg bg-foreground/95 p-3 font-mono text-xs leading-5 text-background"
+              class="overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs leading-5 text-foreground"
             >{{ prettyJson(selectedTask.responsePayload) }}</pre>
             <p v-else class="text-xs text-muted-foreground">该任务没有返回结果</p>
           </div>
