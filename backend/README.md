@@ -128,11 +128,16 @@ def image_ocr(image_path: ImagePath) -> dict:
 | GET | `/api/backend/adapters/{id}/skills` | 实时读取 Skill 元数据 |
 | GET | `/api/backend/adapters/{id}/skill-md` | 元数据 → SKILL.md |
 | GET | `/api/backend/adapters/{id}/logs` | 进程日志尾部 |
-| POST | `/api/backend/skills/{skill}/invoke` | `{adapter_id, params}` → Envelope + 任务 |
-| POST | `/api/backend/skills/{id}/composite` | `{params, skillMap}` → 组合 Skill 顺序执行 |
-| GET | `/api/backend/tasks?limit=200` | `data/tasks.jsonl` + 内存任务 |
+| POST | `/api/backend/skills/{skill}/invoke` | `{adapter_id, params, wait?}` → Envelope + 任务（异步 Skill 返回 `task_id`） |
+| POST | `/api/backend/skills/{id}/composite` | `{params, skillMap, wait?}` → 组合顺序执行（`wait=false` 立即返回任务） |
+| GET | `/api/backend/tasks?day=YYYY-MM-DD` | 当天的任务记录（一天一个文件） |
+| GET | `/api/backend/tasks/{id}` | 单个任务（步骤可能跨天） |
+| POST | `/api/backend/tasks/{id}/cancel` | `{force?}` 取消任务；`force` 终止 Adapter 进程 |
+| POST | `/api/backend/tasks/{id}/retry` | 用原参数重跑为新任务 |
+| GET | `/api/backend/queue` | 每个 adapter 的并发上限 / 正在跑 / 排队中 |
+| GET | `/api/backend/tasks-interrupted` | 上次进程中断、已标记失败的任务 |
 
-Adapter 侧协议：`/v1/health`、`/v1/metadata`、`/v1/skills`、`/v1/skills/{id}/validate`、`/v1/skills/{id}/execute`、`/v1/shutdown`。
+Adapter 侧协议：`/v1/health`、`/v1/metadata`、`/v1/skills`、`/v1/skills/{id}/validate`、`/v1/skills/{id}/execute`、`/v1/shutdown`、`/v1/cancel`、`/v1/callbacks/invoke`。
 
 ## 解释器解析
 
@@ -147,13 +152,82 @@ Adapter 侧协议：`/v1/health`、`/v1/metadata`、`/v1/skills`、`/v1/skills/{
 
 ## 约定
 
-- Controller 只读 `config/`（Node 是唯一写者），只写 `data/` 与 `plugin/<id>/logs/`。
-- adapter 之间不互相调用；组合编排只在 Controller 里做（后续实现）。
+- Controller 只读 `config/`（Node 是唯一写者），写 `data/`、`plugin/<id>/logs/` 与工作区。
+- adapter 之间不互相调用；组合编排只在 Controller 里做。
 - 孤儿进程防护：Controller 启动时传 `--parent-pid`，adapter 每 2s 检查父进程，父死即退。
+
+## 异步、队列与取消
+
+**声明**（写在 `adapter.py` 里，是 Skill 元数据的唯一来源）：
+
+```python
+@skill(description="慢任务", mode="async", cancellable=True)
+def slow_task(seconds: int = 10, ctx=None) -> dict:
+    started = time.time()
+    while time.time() - started < seconds:
+        time.sleep(0.2)
+        ctx.check_cancelled()      # 平台取消时抛 Cancelled，函数尽快退出
+    return {"elapsed": round(time.time() - started, 2)}
+```
+
+- `mode="async"`：调用立即返回 `task_id`，后台执行。**仅 `embedded` / `local_script` 生效**，
+  其它接入方式仍同步（平台管不到外部服务的进程）。
+- `cancellable=True`：声明已实现 `ctx.check_cancelled()` 检查点。不声明也能取消，
+  只是平台只能停止等待，后台仍会跑完。
+- `queue_enabled=False`：队列满时直接拒绝，不排队。
+
+**队列**：每个 Adapter 一条 FIFO 队列，容量 = Adapter 的 `max_concurrency`
+（界面「运行配置」可改，**重启 Adapter 后生效**）。同一 Adapter 的请求共享这些槽位，
+`skill` 自己的 `max_concurrency` 限制它最多占几个槽。
+
+**取消三档**：
+
+1. 还在排队 → 直接出队，不执行
+2. 执行中 → 置标记并调用 adapter 的 `/v1/cancel`；skill 在 `check_cancelled()` 处退出
+3. `force: true` → 终止 Adapter 进程，其上**所有**请求一起失败（界面有风险提示）
+
+被取消的任务保留已产出的 `data`，状态记 `cancelled`。
+
+**组合里的取消**：取消组合任务会同时取消当前正在执行的步骤；该步骤返回后不再启动下一步，
+组合终态记 `cancelled`。
+
+**重启恢复**：Controller 启动时把残留的 `pending` / `running` 记录标为 `failed`
+（错误写「Controller 重启，任务被中断」），界面提示后可按需「重新执行」。
+
+## 生命周期回调与 ctx
+
+```python
+from skillhub_sdk import on_complete, on_error, on_cancel
+
+@on_complete("slow_task")
+def after(ctx):
+    print(ctx.request_id, ctx.res, ctx.is_composite())
+
+@on_complete("slow_task")      # 同一个 Skill 可以挂多个，按定义顺序串行
+def after2(ctx):
+    ...
+```
+
+- 三个装饰器分别对应 成功 / 失败 / 被取消
+- 多个回调**串行**执行，首个失败即终止后续，只记日志，**不改变任务结果**
+- 单个回调默认 30 秒超时（`--callback-timeout`）
+
+`ctx` 是一次执行的临时上下文，随任务创建和销毁，**不落盘、不往返**：
+
+| 成员 | 说明 |
+| --- | --- |
+| `ctx.res` | 已完成步骤的返回 `[{step, skill, data}]`（组合时由平台累积） |
+| `ctx.vars` / `set` / `get` | 本次执行的便签 |
+| `ctx.result(step_id)` | 按步骤 id 取返回 |
+| `ctx.is_composite()` | true = 由组合编排触发 |
+| `ctx.check_cancelled()` | 取消检查点，被取消时抛 `Cancelled` |
+
+Skill 函数声明了 `ctx` 参数就会自动注入，不需要在元数据里声明，也不会出现在 Agent 可见的参数表里。
 
 ## 未实现
 
-- 异步任务 / 取消（任务取消的设计待定，界面暂不提供入口）
+- 组合 Skill 的 Agent 介入（checkpoint）：链路中间的暂停 / 恢复，依赖任务状态机，设计待定
+- Web direct 接入的日志：直连外部 HTTP 服务时没有本地进程，抓不到 stdout/stderr
 
 ## 上传
 
@@ -164,11 +238,13 @@ Adapter 侧协议：`/v1/health`、`/v1/metadata`、`/v1/skills`、`/v1/skills/{
 
 ## 组合 Skill
 
-`POST /api/backend/skills/{id}/composite`，body：`{"params": {...}, "skillMap": {"<画布skill.id>": "<skill.key>"}}`。
+`POST /api/backend/skills/{id}/composite`，body：`{"params": {...}, "skillMap": {"<画布skill.id>": "<skill.key>"}, "wait": true}`。
 后端读 `config/skills/{id}.json`，按 `steps` 顺序调用各单点 Skill，绑定 `$input.*` / `$steps.<步骤>.data.*` / 字面量，
 返回映射后的 `data`；任一步失败即整体失败并带步骤编号。
 每次组合调用只落一条组合任务（`type: composite`），`steps` 记录链路与子任务 id，失败也写。
 接口失败时仍返回 200，用 `envelope.success` / `envelope.error` 表达结果。
+`wait=false` 时立即返回任务（`task_id`），前端轮询 `/tasks/<id>` 查看步骤进度；组合内部的步骤一律同步执行。
+结束节点配置的回调写在 `callbacks: {on_complete: [...], on_error: [...]}`，编排结束后按序触发。
 
 组合没有 Adapter，但有独立工作区 `plugin/_composite/<skill-id>/workspace/{input,output,logs}`：
 

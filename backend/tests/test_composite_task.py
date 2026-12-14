@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend" / "src"))
 
-from skillhub.controller.composite import run_composite  # noqa: E402
+from skillhub.controller.composite import CompositeCancelled, run_composite  # noqa: E402
 from skillhub.controller.manager import Manager, ManagerError  # noqa: E402
 
 
@@ -129,6 +129,67 @@ class CompositeTaskTest(unittest.TestCase):
         self.assertEqual(trace[0]["status"], "success")
         self.assertEqual(trace[0]["taskId"], "req_any_skill")
         self.assertEqual(trace[0]["durationMs"], 7)
+
+    def test_cancel_stops_flow(self) -> None:
+        """取消标记置位后，不再启动下一步。"""
+        calls: list[str] = []
+
+        class _Stub:
+            def adapter_for_skill(self, key: str) -> str:
+                return "adp_stub"
+
+            def invoke(
+                self, adapter_id: str, skill_key: str, bound: dict, ctx: dict | None = None
+            ) -> dict:
+                calls.append(skill_key)
+                return {
+                    "task": {"id": f"req_{skill_key}", "durationMs": 1, "finishedAt": ""},
+                    "envelope": {"success": True, "data": {}},
+                }
+
+        with self.assertRaises(CompositeCancelled):
+            run_composite(
+                _Stub(),  # type: ignore[arg-type]
+                _composite([{"id": "s0", "skillId": "any_skill", "bindings": {}}]),
+                {},
+                "req_test",
+                should_stop=lambda: True,
+            )
+        self.assertEqual(calls, [])
+
+    def test_cancel_between_steps(self) -> None:
+        """第一步跑完后取消：第二步不执行。"""
+        calls: list[str] = []
+        stop = {"value": False}
+
+        class _Stub:
+            def adapter_for_skill(self, key: str) -> str:
+                return "adp_stub"
+
+            def invoke(
+                self, adapter_id: str, skill_key: str, bound: dict, ctx: dict | None = None
+            ) -> dict:
+                calls.append(skill_key)
+                stop["value"] = True  # 第一步结束后被取消
+                return {
+                    "task": {"id": f"req_{skill_key}", "durationMs": 1, "finishedAt": ""},
+                    "envelope": {"success": True, "data": {}},
+                }
+
+        with self.assertRaises(CompositeCancelled):
+            run_composite(
+                _Stub(),  # type: ignore[arg-type]
+                _composite(
+                    [
+                        {"id": "s0", "skillId": "first", "bindings": {}},
+                        {"id": "s1", "skillId": "second", "bindings": {}},
+                    ]
+                ),
+                {},
+                "req_test",
+                should_stop=lambda: stop["value"],
+            )
+        self.assertEqual(calls, ["first"])
 
     def test_duration_measured(self) -> None:
         task = self.manager.invoke_composite(_composite([]), {})["task"]

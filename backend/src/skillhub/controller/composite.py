@@ -24,6 +24,10 @@ class BindingError(ManagerError):
     """绑定表达式不合法或引用不存在。"""
 
 
+class CompositeCancelled(ManagerError):
+    """组合任务被取消：当前步骤结束后不再继续。"""
+
+
 def parse_binding(value: Any) -> dict:
     raw = str(value or "")
     if raw.startswith(INPUT_PREFIX):
@@ -67,6 +71,7 @@ def run_composite(
     trace: list[dict] | None = None,
     results: list[dict] | None = None,
     on_step: Any = None,
+    should_stop: Any = None,
 ) -> dict:
     """执行组合 Skill，返回映射后的 data；任一步失败即整体失败。
 
@@ -92,6 +97,10 @@ def run_composite(
         raise ManagerError("组合 Skill 没有定义任何步骤")
 
     for idx, step in enumerate(steps):
+        # 组合被取消：当前步骤已经结束，不再启动下一步
+        if should_stop is not None and should_stop():
+            raise CompositeCancelled("组合任务已取消")
+
         step_id = str(step.get("id") or f"s{idx}")
         raw_skill = str(step.get("skillId") or "")
         # skillId 可能是 "adapterId__skillKey"（前端 id 格式）或纯 skillKey

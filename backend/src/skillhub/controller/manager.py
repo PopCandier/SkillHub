@@ -1083,6 +1083,8 @@ class Manager:
         self._task_stats: dict | None = None
         # 被取消的任务（执行中收到取消，结果丢弃）
         self._cancel_flags: dict[str, threading.Event] = {}
+        # 组合任务当前正在执行的子任务：组合 id → 子任务 id（取消时向下传播）
+        self._composite_current: dict[str, str] = {}
         self._orphan_checked = False  # 孤儿进程检测只在启动时跑一次
         self._recently_stopped: dict[str, float] = {}  # adapter_id → stop timestamp
         # 上次进程留下的 pending/running 记录：标记为中断，交给用户决定是否重跑
@@ -1673,6 +1675,19 @@ class Manager:
         with self._lock:
             item = self._inflight.get(task_id)
             flags = self._cancel_flags.get(task_id)
+            child_id = self._composite_current.get(task_id) or ""
+        # 组合任务：置标记，并把取消传播给当前正在执行的步骤
+        if flags is not None and item is None:
+            flags.set()
+            child = self.cancel_task(child_id, force=force) if child_id else {"ok": False}
+            if force and child.get("adapterId"):
+                return {"ok": True, "mode": "killed", "adapterId": child["adapterId"]}
+            return {
+                "ok": True,
+                "mode": "composite-signalled",
+                "currentStep": child_id,
+                "stepCancelled": bool(child.get("ok")),
+            }
         if item is not None:
             adapter_id = str(item.get("adapterId") or "")
             queue_hit = self._queue_for(adapter_id).cancel_waiting(task_id)
@@ -1921,18 +1936,28 @@ class Manager:
         skill_map: dict,
     ) -> dict:
         """执行一次组合（同步/后台共用）：边跑边 upsert，结束后触发回调。"""
-        from .composite import run_composite
+        from .composite import CompositeCancelled, run_composite
 
         started = time.time()
         trace: list[dict] = []
         results: list[dict] = []
         data = None
         error: str | None = None
+        cancelled = False
         last_emit = 0.0
+
+        cancel = threading.Event()
+        with self._lock:
+            self._cancel_flags[request_id] = cancel
+            self._composite_current[request_id] = ""
 
         def emit_step(current: list[dict]) -> None:
             """每步后写一条 running 记录（节流 0.5s，避免刷爆任务文件）。"""
             nonlocal last_emit
+            # 记录当前子任务，取消时向下传播
+            current_task_id = str((current[-1] or {}).get("taskId") or "") if current else ""
+            with self._lock:
+                self._composite_current[request_id] = current_task_id
             now = time.time()
             if now - last_emit < 0.5:
                 return
@@ -1951,25 +1976,46 @@ class Manager:
                 trace=trace,
                 results=results,
                 on_step=emit_step,
+                should_stop=cancel.is_set,
             )
+        except CompositeCancelled:
+            cancelled = True
         except ManagerError as exc:
             error = str(exc)
         except Exception as exc:  # noqa: BLE001
             error = f"组合执行异常：{exc}"
+        finally:
+            with self._lock:
+                self._cancel_flags.pop(request_id, None)
+                self._composite_current.pop(request_id, None)
 
-        callbacks = self._run_composite_callbacks(skill, request_id, trace, results, error)
+        callbacks = None
+        if not cancelled:
+            callbacks = self._run_composite_callbacks(skill, request_id, trace, results, error)
         task = self._persist_composite_task(
-            skill, payload, request_id, created_at, started, trace, data, error, callbacks
+            skill,
+            payload,
+            request_id,
+            created_at,
+            started,
+            trace,
+            data,
+            "组合任务已取消" if cancelled else error,
+            callbacks,
+            status="cancelled" if cancelled else ("success" if error is None else "failed"),
         )
 
-        success = error is None
+        success = error is None and not cancelled
         envelope = {
             "success": success,
             "request_id": request_id,
             "adapter_id": "",
             "skill_id": task["skillId"],
             "data": data,
-            "error": None if success else {"code": "EXECUTION_FAILED", "message": error},
+            "error": None if success else {
+                "code": "TASK_CANCELLED" if cancelled else "EXECUTION_FAILED",
+                "message": "组合任务已取消" if cancelled else error,
+            },
             "metadata": {"duration_ms": task["durationMs"], "composite": True},
         }
         return {"task": task, "envelope": envelope}
@@ -2019,6 +2065,7 @@ class Manager:
         data: Any,
         error: str | None,
         callbacks: list[dict] | None = None,
+        status: str = "",
     ) -> dict:
         task = self._upsert_composite(
             skill,
@@ -2029,7 +2076,7 @@ class Manager:
             trace,
             data,
             error,
-            "success" if error is None else "failed",
+            status or ("success" if error is None else "failed"),
         )
         if callbacks is not None:
             task["callbacks"] = callbacks

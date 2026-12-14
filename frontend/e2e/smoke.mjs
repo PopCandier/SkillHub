@@ -12,7 +12,7 @@
  * 浏览器默认找系统 Edge/Chrome，可用 --browser 指定可执行文件路径。
  */
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
@@ -243,7 +243,93 @@ async function main() {
     )
   }
 
-  /* ── 8. 组合任务详情：链路聚合 ── */
+  /* ── 8. 组合工作区：上传与删除 ── */
+  console.log('> 组合工作区上传')
+  if (compositeId) {
+    await go(`/skills/${encodeURIComponent(compositeId)}`, 7000)
+    const wsTabs = await page.$$('[role="tab"]')
+    for (const tab of wsTabs) {
+      const text = await tab.evaluate((el) => el.innerText)
+      if (text.trim().startsWith('工作区')) {
+        await tab.click()
+        break
+      }
+    }
+    await sleep(3000)
+
+    const uploadBox = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) =>
+        (b.textContent || '').trim().startsWith('上传'),
+      )
+      if (!btn) return null
+      const r = btn.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+
+    if (uploadBox) {
+      const before = await page.$$eval(
+        '[data-slot="workspace-row"], .divide-y > div',
+        (els) => els.map((el) => el.innerText.split('\n')[0].trim()).filter(Boolean),
+      )
+      const sample = resolve(HERE, '.tmp-upload.txt')
+      writeFileSync(sample, 'e2e upload')
+      const [chooser] = await Promise.all([
+        page.waitForFileChooser({ timeout: 10000 }).catch(() => null),
+        page.mouse.click(uploadBox.x, uploadBox.y),
+      ])
+      if (chooser) await chooser.accept([sample])
+      await sleep(3000)
+
+      // 找出这次新上传的文件名（重名会自动加 -1，不能用固定名断言）
+      const after = await page.$$eval(
+        '[data-slot="workspace-row"], .divide-y > div',
+        (els) => els.map((el) => el.innerText.split('\n')[0].trim()).filter(Boolean),
+      )
+      const uploaded = after.find((name) => !before.includes(name)) ?? ''
+      check('工作区能上传文件', !!uploaded && uploaded.includes('.tmp-upload'), uploaded)
+
+      // 删掉刚上传的那一个，保持环境干净
+      if (uploaded) {
+        const clicked = await page.evaluate((name) => {
+          const row = [...document.querySelectorAll('div')].find(
+            (d) =>
+              d.className.includes('hover:bg-muted/40') && (d.textContent || '').includes(name),
+          )
+          const btn = row?.querySelector('button[aria-label="删除"]')
+          if (!btn) return false
+          btn.click()
+          return true
+        }, uploaded)
+        await sleep(1200)
+        const confirmed = await page.evaluate(() => {
+          const dialog = document.querySelector('[data-slot="alert-dialog-content"]')
+          const btn = [...(dialog?.querySelectorAll('button') ?? [])].find(
+            (b) => (b.textContent || '').trim() === '删除',
+          )
+          if (!btn) return false
+          btn.click()
+          return true
+        })
+        await sleep(3000)
+        const stillListed = await page.$eval(
+          'body',
+          (b, name) => b.innerText.includes(name),
+          uploaded,
+        )
+        check('工作区能删除文件', clicked && confirmed && !stillListed, `${uploaded} 删除=${clicked && confirmed}`)
+      }
+
+      try {
+        rmSync(sample, { force: true })
+      } catch {
+        /* ignore */
+      }
+    } else {
+      check('工作区能上传文件', false, '找不到上传按钮')
+    }
+  }
+
+  /* ── 9. 组合任务详情：链路聚合 ── */
   console.log('> 组合任务链路')
   const compositeTaskId = await page.evaluate(async (web) => {
     const today = new Date()

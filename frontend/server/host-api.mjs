@@ -723,7 +723,7 @@ function ADAPTER_TEMPLATE(profile) {
 只写能力：给函数加 @skill，平台负责进程、端口、并发与日志。
 依赖装在这个 Adapter 绑定的 Environment 里；保存后回平台点「更新 Adapter」。
 """
-from skillhub_sdk import ImagePath, profile, skill, health, startup
+from skillhub_sdk import ImagePath, profile, skill, health, startup, on_complete
 
 
 @profile(
@@ -823,19 +823,31 @@ def call_web(text: str, response: dict) -> dict:
   }
 
   // ③ 默认（Embedded）：进程内实现
+  // 推荐写法：可能耗时较长的能力写成异步，并声明 cancellable，
+  // 长循环里调用 ctx.check_cancelled() 以响应平台取消。
   return `${head}
 
 @skill(
     name="示例技能",
     description="把这里换成你的能力说明。入参来自函数签名，返回值必须是 dict。",
     returns=[{"name": "message", "type": "string", "desc": "示例返回"}],
+    mode="async",
+    cancellable=True,
 )
-def hello(name: str = "world") -> dict:
+def hello(name: str = "world", ctx=None) -> dict:
     """示例技能。
 
     :param name: 名字
     """
+    ctx.check_cancelled()      # 长循环里每轮调用一次
     return {"message": f"hello {name}"}
+
+
+# 可选：生命周期回调。同一个 Skill 可挂多个，按定义顺序串行执行。
+@on_complete("hello")
+def after_hello(ctx):
+    # ctx.res 是本次执行的返回，ctx.is_composite() 区分是否由组合触发
+    print("完成：", ctx.request_id, ctx.res)
 `
 }
 /** 打开文件夹（资源管理器） */
