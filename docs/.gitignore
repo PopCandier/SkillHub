@@ -1,0 +1,6 @@
+# 依赖与构建产物
+node_modules/
+.vuepress/dist/
+.vuepress/.temp/
+.vuepress/.cache/
+*.log

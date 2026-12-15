@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" width="520" height="360" role="img" aria-label="SkillHub 四层结构">
+  <defs>
+    <style>
+      .box { fill: #ffffff; stroke: #c7d2fe; stroke-width: 2; rx: 12; }
+      .t { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: #1f2937; }
+      .h { font-size: 17px; font-weight: 600; }
+      .s { font-size: 12px; fill: #6b7280; }
+    </style>
+  </defs>
+  <rect width="520" height="360" fill="#f8fafc"/>
+  <rect x="150" y="24" width="220" height="62" rx="12" class="box"/>
+  <text x="260" y="50" text-anchor="middle" class="t h">Agent</text>
+  <text x="260" y="70" text-anchor="middle" class="t s">Claude Code / Codex / DSH</text>
+
+  <rect x="150" y="104" width="220" height="62" rx="12" class="box"/>
+  <text x="260" y="130" text-anchor="middle" class="t h">Skill</text>
+  <text x="260" y="150" text-anchor="middle" class="t s">参数 / 返回 / 说明</text>
+
+  <rect x="150" y="184" width="220" height="62" rx="12" class="box"/>
+  <text x="260" y="210" text-anchor="middle" class="t h">Adapter</text>
+  <text x="260" y="230" text-anchor="middle" class="t s">plugin/&lt;id&gt;/adapter.py</text>
+
+  <rect x="150" y="264" width="220" height="62" rx="12" class="box"/>
+  <text x="260" y="290" text-anchor="middle" class="t h">Environment</text>
+  <text x="260" y="310" text-anchor="middle" class="t s">Python 解释器与依赖</text>
+
+  <g stroke="#93c5fd" stroke-width="2" fill="none">
+    <path d="M260 86 L260 104"/>
+    <path d="M260 166 L260 184"/>
+    <path d="M260 246 L260 264"/>
+  </g>
+</svg>

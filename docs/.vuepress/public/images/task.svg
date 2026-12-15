@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" width="520" height="360" role="img" aria-label="任务记录">
+  <defs>
+    <style>
+      .t { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: #1f2937; }
+      .h { font-size: 15px; font-weight: 600; }
+      .s { font-size: 12px; fill: #6b7280; }
+      .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; fill: #374151; }
+    </style>
+  </defs>
+  <rect width="520" height="360" fill="#f8fafc"/>
+  <rect x="20" y="20" width="480" height="320" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="2"/>
+
+  <text x="40" y="52" class="t h">任务记录 · 2026-12-15</text>
+  <line x1="40" y1="64" x2="480" y2="64" stroke="#e5e7eb" stroke-width="2"/>
+
+  <circle cx="52" cy="92" r="6" fill="#22c55e"/>
+  <text x="70" y="96" class="mono">req_1797... 组合 ocr2image</text>
+  <text x="410" y="96" class="s">成功 · 1.4s</text>
+
+  <circle cx="52" cy="128" r="6" fill="#ef4444"/>
+  <text x="70" y="132" class="mono">req_1797... image_ocr</text>
+  <text x="410" y="132" class="s">失败 · 8ms</text>
+  <text x="70" y="152" class="s">FileNotFoundError: 图片不存在</text>
+
+  <circle cx="52" cy="184" r="6" fill="#22c55e"/>
+  <text x="70" y="188" class="mono">req_1797... custom_card</text>
+  <text x="410" y="188" class="s">成功 · 46ms</text>
+
+  <line x1="40" y1="212" x2="480" y2="212" stroke="#e5e7eb" stroke-width="2"/>
+  <text x="40" y="240" class="t h">执行链路</text>
+  <rect x="40" y="254" width="440" height="30" rx="8" fill="#eff6ff"/>
+  <text x="54" y="274" class="mono">① 图片文字识别 成功 1.3s</text>
+  <rect x="40" y="292" width="440" height="30" rx="8" fill="#eff6ff"/>
+  <text x="54" y="312" class="mono">② 自定义文字设计图片 成功 46ms</text>
+</svg>
