@@ -262,6 +262,83 @@ SDK 会自动注册 `{prefix}/skills`、`{prefix}/health`、`{prefix}/invoke` �
 
 ---
 
+## 功能完成度清单
+
+> 更新于 2026-12-15。`[x]` = 已完成并验证；`[ ]` = 未完成（等待开发 / 未来规划）。
+
+### 已完成
+
+**平台与接入**
+- [x] 四层结构：Agent → Skill → Adapter → Environment
+- [x] 四种接入方式：Embedded / 本地 Web 直连 / Web 代理（`@skill(http=...)`）/ Local Script
+- [x] Adapter 只写 `plugin/<id>/adapter.py`，平台负责进程、端口、并发与日志
+- [x] `@profile` 静态解析（不执行代码），拷贝来的项目刷新即可反显
+- [x] Environment 解释器解析与依赖检测
+- [x] Adapter 启停、健康检查、刷新（含 diff 提示）
+- [x] 垃圾站：删除可恢复（`.trash` + 记录快照）
+- [x] Adapter 导出 / 导入 zip（排除 workspace、日志、密钥）
+
+**Skill**
+- [x] 单点 Skill 元数据由代码定义，平台不可编辑
+- [x] Skill 启用 / 禁用、Adapter 与 Skill 启停级联
+- [x] 组合 Skill：画布编排、绑定表达式、参数/返回字段
+- [x] 组合 Skill 编辑回填（节点、连线、布局坐标持久化）
+- [x] 组合结束节点配置生命周期回调（`on_complete` / `on_error`）
+- [x] SKILL.md 自动生成
+
+**任务与执行**
+- [x] 任务记录按天分文件（`data/tasks/tasks-YYYY-MM-DD.jsonl`），按创建时间归档
+- [x] 任务状态机：`pending → running → success / failed / cancelled`
+- [x] 同 id 追加、后者覆盖（异步进度可更新）
+- [x] 单点 Skill 异步执行（`mode="async"`，仅 embedded / local_script）
+- [x] per-adapter FIFO 队列，容量 = `max_concurrency`（界面可改，重启生效）
+- [x] 取消三档：排队出队 / 执行中通知 / 强制终止进程
+- [x] 协作取消：`ctx.check_cancelled()` + 多个 `@on_cancel`
+- [x] 组合任务异步化与步骤进度（`wait=false` + 轮询）
+- [x] 组合取消向下传播到当前步骤
+- [x] 任务重跑、Controller 重启残留任务标记为中断
+- [x] 真实进程日志进任务记录；请求级日志 `logs/<request_id>.log`
+- [x] 进程日志按天分文件 `logs/adapter-YYYY-MM-DD.log`
+- [x] 日志跟随保留期自动清理
+- [x] `ctx` 执行上下文：`res` / `vars` / `is_composite()` / `check_cancelled()`
+
+**工作区**
+- [x] 每个 Adapter 独立工作区（`plugin/<id>/workspace`），不可写时降级
+- [x] 组合 Skill 独立工作区（`plugin/_composite/<id>/workspace`），删除组合时一并清理
+- [x] 工作区浏览、预览（图片/音频/视频/文本/PDF）、上传、多选删除
+- [x] 工作区配额与用量提示（超限只告警，不阻断）
+- [x] 文件参数统一传绝对路径
+
+**Agent 与 API**
+- [x] Agent 同步（Claude Code / OpenCode / Codex / DeepSeek Harness）+ 自定义 Agent
+- [x] Agent 调用契约：列表 / 元数据 + Markdown / 调用（支持 base64 附件）
+- [x] 异步任务轮询接口 `GET /api/agent/v1/tasks/<id>`
+- [x] 设备令牌（`sk-` 派生）与轮换，CORS 限定本机
+- [x] 平台 API 页面文档（含异步 / 队列 / 回调 / ctx）
+
+**测试与工程**
+- [x] 后端单元测试 151 条
+- [x] 前端单元测试 16 条（含 Markdown 高亮、组件引用扫描）
+- [x] 端到端测试 24 项断言（真浏览器，自动起服务）
+- [x] 代码块语法高亮（浅色 / 深色两套配色）
+
+### 等待开发
+
+- [ ] **真实账号体系**：登录目前是 mock，实际生效的是设备级令牌，多人使用需补
+- [ ] **E2E 覆盖异步与取消链路**：现有 24 项未包含异步任务、取消按钮、重跑
+- [ ] **Web direct 接入的日志**：直连外部 HTTP 服务没有本地进程，抓不到 stdout/stderr
+- [ ] **组合 Skill 的 Agent 介入（checkpoint）**：链路中间的暂停 / 恢复，依赖任务状态机，设计待定
+- [ ] **任务存储方案**：JSONL 按天全量读文件，量级上来后换 SQLite / 索引
+
+### 未来规划
+
+- [ ] **远程 Agent**：跨机器接入
+- [ ] **MCP 协议接入**：让支持 MCP 的客户端直接发现并调用 Skill
+- [ ] **条件步骤 / 分支编排**：组合里按上一步结果走不同分支（不依赖 Agent 介入）
+- [ ] **历史 `adapter.log` 清理**：旧文件已停止写入，需手动删除或加一次性迁移
+
+---
+
 ## 测试
 
 ```bash
