@@ -1,0 +1,14 @@
+# Python 字节码与缓存（不入库）
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 测试与构建产物
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 虚拟环境
+.venv/
+venv/
+env/
