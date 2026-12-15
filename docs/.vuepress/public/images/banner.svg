@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 560" width="1440" height="560" preserveAspectRatio="xMidYMid slice" role="img" aria-label="SkillHub">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="0.5" stop-color="#111a33"/>
+      <stop offset="1" stop-color="#0d1226"/>
+    </linearGradient>
+
+    <radialGradient id="indigo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4f46e5" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#4f46e5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#06b6d4" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="magenta" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#d946ef" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#d946ef" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="sheen" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <pattern id="dots" width="30" height="30" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#c7d2fe" fill-opacity="0.10"/>
+    </pattern>
+  </defs>
+
+  <rect width="1440" height="560" fill="url(#base)"/>
+
+  <!-- 流光：几团彩色光晕叠在一起 -->
+  <ellipse cx="230" cy="140" rx="520" ry="330" fill="url(#indigo)"/>
+  <ellipse cx="760" cy="80" rx="480" ry="300" fill="url(#violet)"/>
+  <ellipse cx="1180" cy="430" rx="520" ry="340" fill="url(#cyan)"/>
+  <ellipse cx="520" cy="470" rx="430" ry="260" fill="url(#magenta)"/>
+
+  <!-- 斜向高光带 -->
+  <rect width="1440" height="560" fill="url(#sheen)"/>
+
+  <rect width="1440" height="560" fill="url(#dots)"/>
+
+  <!-- 层级暗示 -->
+  <g fill="none" stroke="#bfdbfe" stroke-opacity="0.14" stroke-width="2">
+    <rect x="1010" y="150" width="240" height="150" rx="18"/>
+    <rect x="1060" y="205" width="240" height="150" rx="18"/>
+    <rect x="1110" y="260" width="240" height="150" rx="18"/>
+  </g>
+</svg>

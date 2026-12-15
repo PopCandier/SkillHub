@@ -1,5 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="SkillHub">
-  <rect width="64" height="64" rx="14" fill="#2563eb"/>
-  <path d="M32 12 47 21v18L32 48 17 39V21z" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linejoin="round"/>
-  <circle cx="32" cy="30" r="6.5" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="SkillHub">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="32" height="32" rx="8" fill="url(#brand)"/>
+
+  <g stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.4" fill="none">
+    <line x1="16" y1="16" x2="8" y2="8"/>
+    <line x1="16" y1="16" x2="24" y2="8"/>
+    <line x1="16" y1="16" x2="8" y2="24"/>
+    <line x1="16" y1="16" x2="24" y2="24"/>
+  </g>
+
+  <g fill="#ffffff">
+    <circle cx="16" cy="16" r="3.4"/>
+    <circle cx="8" cy="8" r="2.2" fill-opacity="0.8"/>
+    <circle cx="24" cy="8" r="2.2" fill-opacity="0.8"/>
+    <circle cx="8" cy="24" r="2.2" fill-opacity="0.8"/>
+    <circle cx="24" cy="24" r="2.2" fill-opacity="0.8"/>
+  </g>
 </svg>

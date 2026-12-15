@@ -3,6 +3,8 @@ pageLayout: home
 title: 欢迎
 config:
   - type: banner
+    banner: /images/banner.svg
+    bannerMask: 0.35
     hero:
       name: SkillHub
       tagline: 本地 AI Skill 管理平台
@@ -34,6 +36,7 @@ config:
     title: 四层结构，各管一件事
     description: 概念分清楚，用起来就不会乱。
     image: /images/layers.svg
+    width: 480
     list:
       - title: Agent
         description: 真正干活的一方，比如 Claude Code、Codex。它只需要知道「有哪些 Skill」。
@@ -47,6 +50,7 @@ config:
     title: 任务记录能追到根上
     description: 不用再翻终端找报错。
     image: /images/task.svg
+    width: 480
     list:
       - 任务按天分文件保存，选一天就能看当天全部调用
       - 失败时错误信息里带真实异常，例如 FileNotFoundError: 图片不存在

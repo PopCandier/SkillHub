@@ -7,6 +7,9 @@ export default defineThemeConfig({
 
   social: [{ icon: 'github', link: 'https://github.com/PopCandier/SkillHub' }],
 
+  // 页脚署名
+  footer: { message: 'Powered by ManyManyAI' },
+
   navbar,
   collections,
 })

@@ -1,35 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" width="520" height="360" role="img" aria-label="任务记录">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 380" width="640" height="380" role="img" aria-label="任务记录">
   <defs>
-    <style>
-      .t { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: #1f2937; }
-      .h { font-size: 15px; font-weight: 600; }
-      .s { font-size: 12px; fill: #6b7280; }
-      .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; fill: #374151; }
-    </style>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f8fafc"/>
+    </linearGradient>
   </defs>
-  <rect width="520" height="360" fill="#f8fafc"/>
-  <rect x="20" y="20" width="480" height="320" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="2"/>
 
-  <text x="40" y="52" class="t h">任务记录 · 2026-12-15</text>
-  <line x1="40" y1="64" x2="480" y2="64" stroke="#e5e7eb" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <rect x="30" y="24" width="580" height="332" rx="16" fill="url(#panel)" stroke="#e2e8f0" stroke-width="2"/>
 
-  <circle cx="52" cy="92" r="6" fill="#22c55e"/>
-  <text x="70" y="96" class="mono">req_1797... 组合 ocr2image</text>
-  <text x="410" y="96" class="s">成功 · 1.4s</text>
+    <text x="54" y="62" font-size="17" font-weight="600" fill="#0f172a">任务记录 · 2026-12-15</text>
+    <text x="54" y="82" font-size="12" fill="#64748b">按天保存，选一天就能看当天全部调用</text>
+    <line x1="54" y1="96" x2="586" y2="96" stroke="#e2e8f0" stroke-width="2"/>
 
-  <circle cx="52" cy="128" r="6" fill="#ef4444"/>
-  <text x="70" y="132" class="mono">req_1797... image_ocr</text>
-  <text x="410" y="132" class="s">失败 · 8ms</text>
-  <text x="70" y="152" class="s">FileNotFoundError: 图片不存在</text>
+    <circle cx="66" cy="124" r="6" fill="#22c55e"/>
+    <text x="84" y="128" font-size="13" fill="#334155" font-family="ui-monospace, Menlo, Consolas, monospace">req_1797… 组合 ocr2image</text>
+    <text x="500" y="128" font-size="12" fill="#64748b">成功 · 1.4s</text>
 
-  <circle cx="52" cy="184" r="6" fill="#22c55e"/>
-  <text x="70" y="188" class="mono">req_1797... custom_card</text>
-  <text x="410" y="188" class="s">成功 · 46ms</text>
+    <circle cx="66" cy="162" r="6" fill="#ef4444"/>
+    <text x="84" y="166" font-size="13" fill="#334155" font-family="ui-monospace, Menlo, Consolas, monospace">req_1797… image_ocr</text>
+    <text x="500" y="166" font-size="12" fill="#64748b">失败 · 8ms</text>
+    <text x="84" y="186" font-size="12" fill="#b91c1c">FileNotFoundError: 图片不存在</text>
 
-  <line x1="40" y1="212" x2="480" y2="212" stroke="#e5e7eb" stroke-width="2"/>
-  <text x="40" y="240" class="t h">执行链路</text>
-  <rect x="40" y="254" width="440" height="30" rx="8" fill="#eff6ff"/>
-  <text x="54" y="274" class="mono">① 图片文字识别 成功 1.3s</text>
-  <rect x="40" y="292" width="440" height="30" rx="8" fill="#eff6ff"/>
-  <text x="54" y="312" class="mono">② 自定义文字设计图片 成功 46ms</text>
+    <circle cx="66" cy="214" r="6" fill="#22c55e"/>
+    <text x="84" y="218" font-size="13" fill="#334155" font-family="ui-monospace, Menlo, Consolas, monospace">req_1797… custom_card</text>
+    <text x="500" y="218" font-size="12" fill="#64748b">成功 · 46ms</text>
+
+    <line x1="54" y1="240" x2="586" y2="240" stroke="#e2e8f0" stroke-width="2"/>
+    <text x="54" y="266" font-size="14" font-weight="600" fill="#0f172a">执行链路</text>
+
+    <rect x="54" y="280" width="532" height="28" rx="8" fill="#eff6ff"/>
+    <text x="68" y="299" font-size="12" fill="#1e40af">① 图片文字识别 · 成功 · 1.3s</text>
+
+    <rect x="54" y="316" width="532" height="28" rx="8" fill="#eff6ff"/>
+    <text x="68" y="335" font-size="12" fill="#1e40af">② 自定义文字设计图片 · 成功 · 46ms</text>
+  </g>
 </svg>
